@@ -35,14 +35,6 @@ class ConnectionManager:
                 # drop broken socket
                 self._drop_socket(ws)
 
-    async def broadcast(self, message: Dict[str, Any]) -> None:
-        for patient_id, sockets in list(self.active_connections.items()):
-            for ws in list(sockets):
-                try:
-                    await ws.send_json(message)
-                except Exception:
-                    self.disconnect(ws, patient_id)
-
     def _drop_socket(self, websocket: WebSocket) -> None:
         for patient_id, sockets in list(self.active_connections.items()):
             if websocket in sockets:

@@ -22,7 +22,6 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-import joblib
 import mlflow
 import numpy as np
 import pandas as pd
@@ -30,7 +29,7 @@ import pandas as pd
 from data_pipeline.data_generator import augment_sepsis_patients
 from data_pipeline.labeling import LABEL_COL_T6H, create_t6h_labels, get_label_stats, split_by_patient
 from feature_engineering.physionet_features import build_physionet_features, get_feature_columns
-from ml.evaluate import compute_physionet_utility, evaluate_model, find_optimal_threshold
+from ml.evaluate import evaluate_model, find_optimal_threshold
 from ml.mlflow_utils import log_training_run, register_model
 from ml.models.xgboost_model import SepsisXGBModel
 
@@ -47,7 +46,6 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--skip-ab", action="store_true", help="Chỉ chạy Run A (bỏ qua A/B Synthetic Augmentation)")
     parser.add_argument("--skip-cross-hospital", action="store_true")
     parser.add_argument("--fast", action="store_true")
-    parser.add_argument("--augment", action="store_true", help="Synthetic mode flag (compatibility)")
     return parser.parse_args()
 
 
@@ -289,7 +287,6 @@ def run_synthetic_training(args: argparse.Namespace) -> None:
     )
     if test_m["auroc"] > 0.70:
         register_model(run_id, args.model_name, stage="Staging")
-    joblib.dump(feature_cols, "artifacts/feature_columns.joblib")
 
 
 if __name__ == "__main__":

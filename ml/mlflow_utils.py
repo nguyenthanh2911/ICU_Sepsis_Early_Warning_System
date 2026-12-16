@@ -168,7 +168,3 @@ def load_production_model_with_metadata(model_name: str) -> Tuple[Any, Dict[str,
     return model, meta
 
 
-def load_production_model(model_name: str):
-    model, _meta = load_production_model_with_metadata(model_name)
-    return model
-

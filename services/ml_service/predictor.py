@@ -9,7 +9,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Deque, Dict, List
 
-import joblib
 import mlflow
 import numpy as np
 import pandas as pd
@@ -28,17 +27,9 @@ from ml.models.xgboost_model import SepsisXGBModel
 from .schemas import EarlyWarningResult, FeatureExplanation, PredictionResponse, VitalRequest
 
 
-LEGACY_FEATURE_COLS = [
-    "heart_rate", "systolic_bp", "diastolic_bp",
-    "temperature", "spo2", "respiratory_rate",
-    "lactate", "wbc", "creatinine", "bilirubin", "platelet",
-]
-
-
 @dataclass
 class _LoadedArtifacts:
     model: Any | None
-    preprocess_pipeline: Any | None
     explainer: SepsisExplainer | None
     feature_names: List[str]
 
@@ -93,7 +84,6 @@ class SepsisPredictor:
     def _load_artifacts(self) -> _LoadedArtifacts:
         model_obj: Any | None = None
         explainer: SepsisExplainer | None = None
-        preprocess_pipeline: Any | None = None
         local_meta = self._load_local_metadata()
 
         if local_meta:
@@ -131,18 +121,8 @@ class SepsisPredictor:
             model_obj = None
             explainer = None
 
-        # Only needed if serving a legacy 11-feature model
-        if len(feature_names) == len(LEGACY_FEATURE_COLS):
-            try:
-                preprocess_pipeline = joblib.load(
-                    os.getenv("PREPROCESSOR_PATH", "artifacts/preprocessor_t6h.joblib")
-                )
-            except Exception:
-                preprocess_pipeline = None
-
         return _LoadedArtifacts(
             model=model_obj,
-            preprocess_pipeline=preprocess_pipeline,
             explainer=explainer,
             feature_names=feature_names,
         )
@@ -172,18 +152,6 @@ class SepsisPredictor:
         hist.append(raw_rec)
 
         fnames = self._artifacts.feature_names
-        if len(fnames) == len(LEGACY_FEATURE_COLS) and fnames == LEGACY_FEATURE_COLS:
-            X = pd.DataFrame([{col: req.get(col) for col in LEGACY_FEATURE_COLS}])
-            for col in LEGACY_FEATURE_COLS:
-                X[col] = pd.to_numeric(X[col], errors="coerce")
-            if self._artifacts.preprocess_pipeline is not None:
-                try:
-                    X_p = self._artifacts.preprocess_pipeline.transform(X)
-                    return pd.DataFrame(X_p, columns=LEGACY_FEATURE_COLS)
-                except Exception:
-                    pass
-            return X
-
         feat_df = build_single_patient_latest_features(list(hist))
         # Guarantee exact column order expected by the registered XGBoost booster
         for col in fnames:

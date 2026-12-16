@@ -15,12 +15,6 @@ from typing import List
 import numpy as np
 import pandas as pd
 
-from feature_engineering.clinical_scores import (
-    calculate_news2,
-    calculate_qsofa,
-    calculate_sofa,
-)
-
 # Canonical column names mapped from PhysioNet 2019 .psv files
 PHYSIONET_TO_CANONICAL = {
     "HR": "heart_rate",
@@ -251,10 +245,6 @@ def build_single_patient_latest_features(records: List[dict]) -> pd.DataFrame:
     df["patient_id"] = "__single__"
     df["hour"] = np.arange(len(df), dtype=int)
     feat_df = build_physionet_features(df, patient_col="patient_id", time_col="hour")
-
-    # Double-check clinical scores on last raw row match scalar functions
-    last_raw = records[-1]
-    _ = calculate_sofa(last_raw), calculate_news2(last_raw), calculate_qsofa(last_raw)
 
     feature_cols = get_feature_columns()
     return feat_df.iloc[[-1]][feature_cols].reset_index(drop=True)

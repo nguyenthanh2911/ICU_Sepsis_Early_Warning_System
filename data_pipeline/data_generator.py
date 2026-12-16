@@ -573,7 +573,7 @@ if __name__ == "__main__":
         gen.generate_csv(args.output)
         print(f"Wrote synthetic ICU data to: {args.output}")
     else:
-        import requests
+        import httpx
         ml_url = os.environ.get("ML_SERVICE_URL", "http://localhost:8001").rstrip("/")
         patient_ids = sorted(gen._patients.keys())
         print(f"Streaming data to {ml_url}/vitals ...")
@@ -582,7 +582,7 @@ if __name__ == "__main__":
             rec = gen.stream_one_record(patient_id)
             print(f"[{datetime.now().isoformat()}] Sending vitals for {patient_id}...")
             try:
-                resp = requests.post(f"{ml_url}/vitals", json=rec, timeout=5.0)
+                resp = httpx.post(f"{ml_url}/vitals", json=rec, timeout=5.0)
                 if resp.status_code == 200:
                     print(f"Success: {resp.json().get('risk_level')} risk")
                 else:

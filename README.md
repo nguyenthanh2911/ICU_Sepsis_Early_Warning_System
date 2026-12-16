@@ -68,7 +68,7 @@ Xây dựng hệ thống **MLOps hoàn chỉnh** theo 3 tầng:
 ```
 ╔══════════════════════════════════════════════════════════════════╗
 ║                    ICU SIMULATION (scripts/simulate_realtime.py) ║
-║  Đọc từ data/raw/real_time_icu.csv (group theo timestamp giờ)   ║
+║  Đọc từ data/processed/physionet_demo_cohort.csv (20 BN thật)   ║
 ║  Mỗi step ngủ 10s và gửi concurrent nhiều bệnh nhân             ║
 ║  Đồng bộ ID: P0001 → P001 để khớp danh sách seed patients       ║
 ╚══════════════════════════════════════════════════════════════════╝
@@ -197,13 +197,12 @@ CNM/
 │   └── 📄 retrain.yml             # Scheduled drift detection & auto-retrain (2 AM hàng ngày)
 │
 ├── 📁 artifacts/                  # Artifacts sinh ra từ quá trình training
-│   └── 📦 preprocessor_t6h.joblib # sklearn Pipeline (SimpleImputer + StandardScaler) đã fit
+│   └── 📄 model_metadata_physionet.json # Metadata kết quả A/B, ngưỡng tối ưu & 45 feature names
 │
 ├── 📁 data/                       # Dữ liệu
-│   ├── 📁 processed/              # Reference parquet (features_train.parquet cho drift detection)
-│   ├── 📁 raw/                    # Dữ liệu mô phỏng real-time (real_time_icu.csv)
-│   └── 📁 synthetic/
-│       └── 📄 icu_data_synthetic.csv  # Dữ liệu synthetic (data_generator.py output)
+│   ├── 📁 physionet2019/          # Bộ dữ liệu gốc PhysioNet 2019 (training_setA & training_setB .psv)
+│   ├── 📁 processed/              # Parquet splits (train/val/test), features_train.parquet & demo cohort CSV
+│   └── 📁 synthetic/              # Dữ liệu synthetic fallback cho CI/Test
 │
 ├── 📁 data_pipeline/              # Pipeline dữ liệu PhysioNet 2019 & Synthetic
 │   ├── 📄 physionet_loader.py     # Đọc song song 40,336 file .psv, split theo (hospital, sepsis), xuất Parquet + cohort demo hold-out
@@ -301,9 +300,8 @@ CNM/
 |  | Django + Daphne | 5.0.3 / 4.1 | REST API Gateway & ORM truy vấn PostgreSQL (:8003, nội bộ :8000) |
 |  | Pydantic + httpx | 2.6.4 / 0.27 | Validation dữ liệu & giao tiếp HTTP giữa các microservices |
 | **Machine Learning** | XGBoost | 2.0.3 | Mô hình chính dự đoán T+6h (`early_stopping`, `scale_pos_weight`) |
-|  | Scikit-learn | 1.4.1.post1 | Pipeline (`SimpleImputer` + `StandardScaler`), `StratifiedKFold` |
-|  | imbalanced-learn | ≥0.11.0 | SMOTE oversampling (`sampling_strategy=0.4`) cho label imbalance |
-|  | SHAP + Joblib | 0.45 / 1.3.2 | TreeExplainer top-5 features & lưu trữ preprocessor artifact |
+|  | Scikit-learn | 1.4.1.post1 | Metrics (`roc_auc_score`, `average_precision_score`), `StratifiedKFold` |
+|  | SHAP + Joblib | 0.45 / 1.3.2 | TreeExplainer top-5 features & lưu/tải model joblib |
 |  | MLflow | 2.11.1 | Experiment Tracking + Model Registry (:5000) |
 | **Database** | PostgreSQL + SQLAlchemy | 15 / 2.0.29 | Lưu trữ `patients`, `predictions`, `alerts`, `vital_records`, `admissions` |
 | **Monitoring & MLOps** | Prometheus + Grafana | latest | Thu thập & trực quan hóa metrics (:9090, :3000) |
@@ -641,7 +639,7 @@ Pipeline machine learning gồm **8 bước**, từ sinh dữ liệu synthetic �
 │  │  register_model() → Model Registry (Production/Stag) │               │
 │  │  load_production_model_with_metadata()               │               │
 │  │    → ML Service loading (prefer Prod → Staging)      │               │
-│  │  (preprocessor_t6h.joblib được `train.py` lưu ở local)│               │
+│  │  (model_metadata_physionet.json lưu ngưỡng tối ưu & metrics)│               │
 │  └──────────────────────────────────────────────────────┘               │
 └─────────────────────────────────────────────────────────────────────────┘
                                     │
@@ -2423,15 +2421,14 @@ Output:    list[{feature: str, shap_value: float}]  (top-5)
 # Có thể cache kết quả nếu X_instance không đổi (shap_cache)
 ```
 
-### 1.10.7 Giải thuật 6: Preprocess Pipeline
+### 1.10.7 Giải thuật 6: Feature Pipeline dùng chung (Training & Serving)
 
-**File:** `ml/train.py` và `services/ml_service/predictor.py` (`artifacts/preprocessor_t6h.joblib`)
+**File:** `feature_engineering/physionet_features.py` và `services/ml_service/predictor.py`
 
 ```
-Algorithm: sklearn Pipeline (SimpleImputer + StandardScaler)
-Input:     df (DataFrame với raw vitals + labs),
-           feature_cols = [heart_rate, systolic_bp, ..., platelet] (11 cột)
-Output:    X_scaled (np.array), preprocessor_t6h.joblib
+Algorithm: build_physionet_features(df)
+Input:     df (19 cột raw: 7 vitals + 10 labs + Age/Gender)
+Output:    X (45 đặc trưng causal, giữ NaN gốc cho XGBoost)
 
 Pipeline steps:
   1. forward_fill(limit=2)   # điền thiếu trong 10 phút
@@ -2621,10 +2618,9 @@ Xem chi tiết tại `.github/workflows/ci.yml`:
 | Công nghệ | Vai trò | File liên quan |
 | --- | --- | --- |
 | **XGBoost 2.0** | Mô hình chính: `predict_proba`, `early_stopping`, `scale_pos_weight` | `ml/models/xgboost_model.py` |
-| **Scikit-learn 1.4** | Pipeline (`SimpleImputer` + `StandardScaler`), `StratifiedKFold` | `ml/train.py`, `services/ml_service/predictor.py` |
-| **imbalanced-learn** | SMOTE (`sampling_strategy=0.4`) xử lý imbalance ~9:1 | `ml/train.py` |
-| **SHAP 0.45** | `TreeExplainer` giải thích top-5 features ảnh hưởng nhất | `ml/explain.py` |
-| **Joblib 1.3** | Lưu/tải artifacts tiền xử lý (`preprocessor_t6h.joblib`) | `artifacts/preprocessor_t6h.joblib` |
+| **Scikit-learn 1.4** | Metrics (`AUROC`, `AUPRC`, `F1`), `StratifiedKFold` | `ml/evaluate.py`, `ml/train.py` |
+| **SHAP 0.45** | `TreeExplainer` giải thích top-5 trong 45 đặc trưng PhysioNet | `ml/explain.py` |
+| **Joblib 1.3** | Lưu/tải model cục bộ trong kiểm thử | `ml/models/xgboost_model.py` |
 | **MLflow 2.11** | Experiment tracking + Model Registry | `ml/mlflow_utils.py`, `docker-compose.yml` |
 
 ### 2.1.4 Framework & Services
@@ -2676,7 +2672,7 @@ FastAPI ML Service tại `http://localhost:8001` nhận vitals qua `POST /vitals
 | --- | --- | --- | --- |
 | 1 | Validate Pydantic (range checks) | ~1ms | `services/ml_service/schemas.py` |
 | 2 | Clinical scores SOFA + NEWS2 | ~2ms | `feature_engineering/clinical_scores.py` |
-| 3 | Preprocess (`SimpleImputer` + `StandardScaler`) | ~5ms | `artifacts/preprocessor_t6h.joblib` |
+| 3 | Feature Engineering 45 biến causal (buffer 24h) | ~3ms | `feature_engineering/physionet_features.py` |
 | 4 | XGBoost `predict_proba` | ~35ms | `ml/models/xgboost_model.py` |
 | 5 | SHAP `TreeExplainer` top-5 | ~50ms | `ml/explain.py` |
 | 6 | `EarlyWarningPredictor` (60% ML + 40% Rule-based 30p) | ~2ms | `ml/early_warning.py` |
