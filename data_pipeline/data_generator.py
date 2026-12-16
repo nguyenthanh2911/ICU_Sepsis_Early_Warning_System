@@ -155,6 +155,7 @@ class PhysiologicalModel:
             "heart_rate": round(heart_rate, 1),
             "systolic_bp": round(systolic_bp, 1),
             "diastolic_bp": round(diastolic_bp, 1),
+            "map": round((systolic_bp + 2.0 * diastolic_bp) / 3.0, 1),
             "temperature": round(temperature, 2),
             "spo2": round(spo2, 1),
             "respiratory_rate": round(respiratory_rate, 1),
@@ -223,12 +224,37 @@ class LabResultModel:
         bilirubin = _clamp(_noisy(bilirubin, std=0.35), 0.0, 50.0)
         platelet = _clamp(_noisy(platelet, std=35.0), 1.0, 1000.0)
 
+        # PhysioNet-aligned additional routine labs
+        if not has_sepsis:
+            bun = _rand_uniform(8.0, 22.0)
+            glucose = _rand_uniform(85.0, 145.0)
+            potassium = _rand_uniform(3.6, 4.8)
+            hgb = _rand_uniform(10.5, 14.5)
+            hct = hgb * 3.0 + np.random.normal(0.0, 1.0)
+        else:
+            bun = (1 - sev) * _rand_uniform(12.0, 26.0) + sev * _rand_uniform(24.0, 60.0)
+            glucose = (1 - sev) * _rand_uniform(100.0, 160.0) + sev * _rand_uniform(150.0, 260.0)
+            potassium = (1 - sev) * _rand_uniform(3.7, 4.8) + sev * _rand_uniform(4.4, 5.8)
+            hgb = (1 - sev) * _rand_uniform(9.5, 13.0) + sev * _rand_uniform(7.5, 10.5)
+            hct = hgb * 3.0 + np.random.normal(0.0, 1.2)
+
+        bun = _clamp(_noisy(bun, std=4.0), 2.0, 150.0)
+        glucose = _clamp(_noisy(glucose, std=18.0), 40.0, 500.0)
+        potassium = _clamp(_noisy(potassium, std=0.35), 2.0, 8.0)
+        hgb = _clamp(_noisy(hgb, std=0.9), 4.0, 20.0)
+        hct = _clamp(hct, 15.0, 60.0)
+
         labs: Dict[str, Any] = {
             "lactate": round(lactate, 2),
             "wbc": round(wbc, 2),
             "creatinine": round(creatinine, 2),
             "bilirubin": round(bilirubin, 2),
             "platelet": round(platelet, 0),
+            "bun": round(bun, 1),
+            "glucose": round(glucose, 1),
+            "potassium": round(potassium, 2),
+            "hgb": round(hgb, 1),
+            "hct": round(hct, 1),
         }
 
         # Confounder: random missing labs (~5%)
@@ -335,6 +361,8 @@ class ICUSepsisGenerator:
             "timestamp": timestamp.isoformat(),
             **vitals,
             **labs,
+            "age": int(patient.age),
+            "gender": int(1 if hash(patient_id) % 2 == 0 else 0),
             "sepsis_label": int(patient.has_sepsis),
             "sepsis_onset_hour": patient.sepsis_onset_hour,  # None nếu không có sepsis
         }
@@ -367,6 +395,7 @@ class ICUSepsisGenerator:
             "heart_rate",
             "systolic_bp",
             "diastolic_bp",
+            "map",
             "temperature",
             "spo2",
             "respiratory_rate",
@@ -375,6 +404,13 @@ class ICUSepsisGenerator:
             "creatinine",
             "bilirubin",
             "platelet",
+            "bun",
+            "glucose",
+            "potassium",
+            "hgb",
+            "hct",
+            "age",
+            "gender",
             "sepsis_label",
             "sepsis_onset_hour",
         ]
@@ -405,6 +441,7 @@ class ICUSepsisGenerator:
             "heart_rate",
             "systolic_bp",
             "diastolic_bp",
+            "map",
             "temperature",
             "spo2",
             "respiratory_rate",
@@ -413,6 +450,13 @@ class ICUSepsisGenerator:
             "creatinine",
             "bilirubin",
             "platelet",
+            "bun",
+            "glucose",
+            "potassium",
+            "hgb",
+            "hct",
+            "age",
+            "gender",
             "sepsis_label",
             "sepsis_onset_hour",
         ]
@@ -431,6 +475,75 @@ class ICUSepsisGenerator:
         self._stream_index_by_patient[patient_id] = idx + 1
         self._last_record_by_patient[patient_id] = record
         return record
+
+
+def augment_sepsis_patients(
+    train_df: pd.DataFrame,
+    multiplier: int = 1,
+    noise_scale: float = 0.04,
+    random_seed: int = 42,
+) -> pd.DataFrame:
+    """Create physiologically perturbed synthetic copies of Sepsis patients in train_df.
+
+    Preserves each patient's chronological structure and MNAR missingness mask while
+    perturbing observed values by Gaussian jitter scaled to each feature's std.
+    MUST be called strictly on the training split to prevent data leakage.
+    """
+    if multiplier <= 0 or train_df.empty:
+        return train_df
+
+    rng = np.random.default_rng(seed=random_seed)
+    sepsis_pids = (
+        train_df.groupby("patient_id", observed=True)["sepsis_label"].max()
+    )
+    sepsis_pids = sepsis_pids[sepsis_pids == 1].index.tolist()
+    if not sepsis_pids:
+        return train_df
+
+    base_sepsis = train_df[train_df["patient_id"].isin(sepsis_pids)].copy()
+
+    bounds: Dict[str, tuple[float, float]] = {
+        "heart_rate": (25.0, 240.0),
+        "systolic_bp": (45.0, 280.0),
+        "diastolic_bp": (25.0, 180.0),
+        "map": (30.0, 200.0),
+        "temperature": (32.0, 42.5),
+        "spo2": (55.0, 100.0),
+        "respiratory_rate": (5.0, 58.0),
+        "lactate": (0.2, 20.0),
+        "wbc": (0.2, 80.0),
+        "creatinine": (0.2, 20.0),
+        "bilirubin": (0.1, 45.0),
+        "platelet": (5.0, 950.0),
+        "bun": (2.0, 180.0),
+        "glucose": (30.0, 600.0),
+        "potassium": (1.8, 8.5),
+        "hgb": (3.5, 22.0),
+        "hct": (12.0, 65.0),
+    }
+
+    target_cols = [c for c in bounds if c in base_sepsis.columns]
+    col_stds = {c: float(base_sepsis[c].std(skipna=True) or 0.0) for c in target_cols}
+
+    augmented_parts: List[pd.DataFrame] = [train_df]
+    for k in range(1, int(multiplier) + 1):
+        syn = base_sepsis.copy()
+        syn["patient_id"] = "SYN" + str(k) + "_" + syn["patient_id"].astype(str)
+        for col in target_cols:
+            std = col_stds[col]
+            if std <= 0 or not np.isfinite(std):
+                continue
+            vals = syn[col].to_numpy(dtype=np.float32, copy=True)
+            mask = ~np.isnan(vals)
+            if mask.any():
+                jitter = rng.normal(0.0, noise_scale * std, size=int(mask.sum())).astype(np.float32)
+                lo, hi = bounds[col]
+                vals[mask] = np.clip(vals[mask] + jitter, lo, hi)
+                syn[col] = vals
+        augmented_parts.append(syn)
+
+    combined = pd.concat(augmented_parts, ignore_index=True)
+    return combined
 
 
 def _parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
