@@ -49,6 +49,10 @@ export function SystemPage() {
   const alertOk = health?.alert_service.status === 'ok'
   const dbOk = health?.database.status === 'ok'
   const auroc = health?.ml_service.model_auroc ?? 0
+  const auprc = health?.ml_service.model_auprc ?? 0
+  const utility = health?.ml_service.model_utility ?? 0
+  const optThr = health?.ml_service.optimal_threshold ?? 0.55
+  const datasetName = health?.ml_service.dataset ?? 'PhysioNet/CinC Challenge 2019'
 
   const services = [
     {
@@ -157,22 +161,41 @@ export function SystemPage() {
             </span>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 text-sm">
-            <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200/60 dark:border-slate-800">
-              <div className="text-xs text-slate-400">Tên mô hình</div>
-              <div className="font-mono font-semibold mt-1">sepsis_xgboost_t6h</div>
-            </div>
-            <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3.5 border border-slate-200/60 dark:border-slate-800">
-              <div className="text-xs text-slate-400">Test AUROC</div>
-              <div className="font-mono text-xl font-bold text-emerald-500 mt-0.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3 border border-slate-200/60 dark:border-slate-800">
+              <div className="text-[11px] text-slate-400">Test AUROC</div>
+              <div className="font-mono text-lg font-bold text-emerald-500 mt-0.5">
                 {auroc > 0 ? auroc.toFixed(4) : '—'}
+              </div>
+            </div>
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3 border border-slate-200/60 dark:border-slate-800">
+              <div className="text-[11px] text-slate-400">Test AUPRC</div>
+              <div className="font-mono text-lg font-bold text-cyan-500 mt-0.5">
+                {auprc > 0 ? auprc.toFixed(4) : '—'}
+              </div>
+            </div>
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3 border border-slate-200/60 dark:border-slate-800">
+              <div className="text-[11px] text-slate-400">Utility Score</div>
+              <div className="font-mono text-lg font-bold text-purple-400 mt-0.5">
+                {utility > 0 ? utility.toFixed(4) : '—'}
+              </div>
+            </div>
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3 border border-slate-200/60 dark:border-slate-800">
+              <div className="text-[11px] text-slate-400">Ngưỡng tối ưu</div>
+              <div className="font-mono text-lg font-bold text-amber-400 mt-0.5">
+                {optThr.toFixed(2)}
               </div>
             </div>
           </div>
 
+          <div className="rounded-xl bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 border border-slate-200/60 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-slate-400">Dữ liệu huấn luyện:</span>
+            <span className="font-semibold text-slate-700 dark:text-slate-200">{datasetName}</span>
+          </div>
+
           <div>
             <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400 mb-1.5">
-              <span>Chất lượng phân loại (Mục tiêu Production &gt; 0.75)</span>
+              <span>Chất lượng phân loại AUROC (Mục tiêu Production &gt; 0.75)</span>
               <span className="font-mono font-semibold">{(auroc * 100).toFixed(1)}%</span>
             </div>
             <div className="h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">

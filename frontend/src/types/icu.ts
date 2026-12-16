@@ -4,6 +4,7 @@ export interface VitalsData {
   heart_rate: number | null
   systolic_bp: number | null
   diastolic_bp: number | null
+  map?: number | null
   temperature: number | null
   spo2: number | null
   respiratory_rate: number | null
@@ -15,6 +16,11 @@ export interface LabsData {
   creatinine: number | null
   bilirubin: number | null
   platelet: number | null
+  bun?: number | null
+  glucose?: number | null
+  potassium?: number | null
+  hgb?: number | null
+  hct?: number | null
 }
 
 export interface PatientSummary {
@@ -144,6 +150,10 @@ export interface SystemHealthResponse {
     status: string
     model_version?: string
     model_auroc?: number
+    model_auprc?: number
+    model_utility?: number
+    optimal_threshold?: number
+    dataset?: string
     uptime_seconds?: number
   }
   alert_service: {

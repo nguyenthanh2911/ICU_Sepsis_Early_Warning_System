@@ -38,6 +38,7 @@ const FEATURE_LABELS: Record<string, string> = {
   heart_rate: 'Nhịp tim (HR)',
   systolic_bp: 'HA tâm thu (SBP)',
   diastolic_bp: 'HA tâm trương (DBP)',
+  map: 'HA trung bình (MAP)',
   temperature: 'Nhiệt độ',
   spo2: 'SpO₂',
   respiratory_rate: 'Nhịp thở (RR)',
@@ -46,6 +47,43 @@ const FEATURE_LABELS: Record<string, string> = {
   creatinine: 'Creatinine',
   bilirubin: 'Bilirubin',
   platelet: 'Tiểu cầu (Platelet)',
+  bun: 'Urê máu (BUN)',
+  glucose: 'Đường huyết (Glucose)',
+  potassium: 'Kali máu (K⁺)',
+  hgb: 'Hemoglobin (Hgb)',
+  hct: 'Hematocrit (Hct)',
+  age: 'Tuổi',
+  gender: 'Giới tính',
+  shock_index: 'Chỉ số sốc (HR/SBP)',
+  pulse_pressure: 'Hiệu áp (SBP-DBP)',
+  sofa_score: 'Điểm SOFA',
+  news2_score: 'Điểm NEWS2',
+  qsofa_score: 'Điểm qSOFA',
+  lactate_measured: 'Chỉ định đo Lactate',
+  bilirubin_measured: 'Chỉ định đo Bilirubin',
+  labs_measured_count: 'Số xét nghiệm đã đo',
+}
+
+function formatFeatureLabel(raw: string): string {
+  if (FEATURE_LABELS[raw]) return FEATURE_LABELS[raw]
+  for (const [suffix, label] of [
+    ['_mean_6h', 'TB 6h'],
+    ['_std_6h', 'Biến thiên 6h'],
+    ['_delta_6h', 'Δ 6h'],
+  ] as const) {
+    if (raw.endsWith(suffix)) {
+      const base = raw.slice(0, -suffix.length)
+      const shortBase =
+        base === 'heart_rate' ? 'HR' :
+        base === 'systolic_bp' ? 'SBP' :
+        base === 'respiratory_rate' ? 'RR' :
+        base === 'temperature' ? 'Nhiệt độ' :
+        base === 'spo2' ? 'SpO₂' :
+        base.toUpperCase()
+      return `${shortBase} (${label})`
+    }
+  }
+  return raw
 }
 
 function statusColors(status: MetricStatus) {
@@ -133,7 +171,7 @@ export function PatientDetailPage() {
   const shapChartData = useMemo(() => {
     if (!data) return []
     return data.shap_features.map((f) => ({
-      name: FEATURE_LABELS[f.feature] ?? f.feature,
+      name: formatFeatureLabel(f.feature),
       value: Number(f.shap_value.toFixed(4)),
     }))
   }, [data])
@@ -160,9 +198,11 @@ export function PatientDetailPage() {
   const { patient, latest, vitals, labs, early_warning: ew, pending_alert: pendingAlert } = data
 
   const mapValue =
-    vitals.systolic_bp !== null && vitals.diastolic_bp !== null
-      ? (vitals.systolic_bp + 2 * vitals.diastolic_bp) / 3
-      : null
+    vitals.map !== undefined && vitals.map !== null
+      ? vitals.map
+      : vitals.systolic_bp !== null && vitals.diastolic_bp !== null
+        ? (vitals.systolic_bp + 2 * vitals.diastolic_bp) / 3
+        : null
 
   const vitalCards: Array<{
     label: string
@@ -327,6 +367,76 @@ export function PatientDetailPage() {
           : labs.platelet <= 100
             ? 'critical'
             : labs.platelet < 150
+              ? 'warn'
+              : 'normal',
+    },
+    {
+      label: 'Urê máu (BUN)',
+      value: labs.bun != null ? labs.bun.toFixed(1) : '-',
+      unit: 'mg/dL',
+      refRange: '7 – 20',
+      status:
+        labs.bun == null
+          ? 'normal'
+          : labs.bun >= 40
+            ? 'critical'
+            : labs.bun > 20
+              ? 'warn'
+              : 'normal',
+    },
+    {
+      label: 'Đường huyết (Glucose)',
+      value: labs.glucose != null ? labs.glucose.toFixed(0) : '-',
+      unit: 'mg/dL',
+      refRange: '70 – 140',
+      status:
+        labs.glucose == null
+          ? 'normal'
+          : labs.glucose >= 220 || labs.glucose < 60
+            ? 'critical'
+            : labs.glucose > 140 || labs.glucose < 70
+              ? 'warn'
+              : 'normal',
+    },
+    {
+      label: 'Kali máu (K⁺)',
+      value: labs.potassium != null ? labs.potassium.toFixed(2) : '-',
+      unit: 'mEq/L',
+      refRange: '3.5 – 5.0',
+      status:
+        labs.potassium == null
+          ? 'normal'
+          : labs.potassium >= 5.5 || labs.potassium < 3.0
+            ? 'critical'
+            : labs.potassium > 5.0 || labs.potassium < 3.5
+              ? 'warn'
+              : 'normal',
+    },
+    {
+      label: 'Hemoglobin (Hgb)',
+      value: labs.hgb != null ? labs.hgb.toFixed(1) : '-',
+      unit: 'g/dL',
+      refRange: '11.5 – 16.5',
+      status:
+        labs.hgb == null
+          ? 'normal'
+          : labs.hgb < 8.5
+            ? 'critical'
+            : labs.hgb < 11.0
+              ? 'warn'
+              : 'normal',
+    },
+    {
+      label: 'Hematocrit (Hct)',
+      value: labs.hct != null ? labs.hct.toFixed(1) : '-',
+      unit: '%',
+      refRange: '35 – 48',
+      status:
+        labs.hct == null
+          ? 'normal'
+          : labs.hct < 26
+            ? 'critical'
+            : labs.hct < 34
               ? 'warn'
               : 'normal',
     },
@@ -542,11 +652,11 @@ export function PatientDetailPage() {
             </div>
           </div>
 
-          {/* 5 Lab Results Grid */}
+          {/* 10 Lab Results Grid (PhysioNet 2019 core labs) */}
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3">
               <FlaskConical className="w-4 h-4 text-purple-500" />
-              <span>Chỉ số xét nghiệm (Lab)</span>
+              <span>Chỉ số xét nghiệm (10 Lab PhysioNet 2019)</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
               {labCards.map((c) => (
