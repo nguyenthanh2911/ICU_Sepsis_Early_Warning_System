@@ -2,35 +2,41 @@
 set -euo pipefail
 
 ok=0
-
-total=4
+total=5
 
 if curl -fsS http://localhost:8001/health >/dev/null; then
-  echo "ML Service: OK"
+  echo "ML Service (:8001): OK"
   ok=$((ok+1))
 else
-  echo "ML Service: FAIL"
+  echo "ML Service (:8001): FAIL"
 fi
 
 if curl -fsS http://localhost:8002/health >/dev/null; then
-  echo "Alert Service: OK"
+  echo "Alert Service (:8002): OK"
   ok=$((ok+1))
 else
-  echo "Alert Service: FAIL"
+  echo "Alert Service (:8002): FAIL"
+fi
+
+if curl -fsS http://localhost:8003/health/ >/dev/null; then
+  echo "Django API (:8003): OK"
+  ok=$((ok+1))
+else
+  echo "Django API (:8003): FAIL"
 fi
 
 if curl -fsS http://localhost:8000/ >/dev/null; then
-  echo "Django Dashboard: OK"
+  echo "Frontend SPA (:8000): OK"
   ok=$((ok+1))
 else
-  echo "Django Dashboard: FAIL"
+  echo "Frontend SPA (:8000): FAIL"
 fi
 
 if curl -fsS http://localhost:5000/health >/dev/null; then
-  echo "MLflow: OK"
+  echo "MLflow (:5000): OK"
   ok=$((ok+1))
 else
-  echo "MLflow: FAIL"
+  echo "MLflow (:5000): FAIL"
 fi
 
 echo "${ok}/${total} services healthy"

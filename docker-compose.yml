@@ -117,9 +117,6 @@ services:
       - ALERT_SERVICE_URL=http://alert_service:8002
       - SECRET_KEY=${SECRET_KEY}
       - DEBUG=1
-    volumes:
-      - ./web/dashboard/templates:/app/web/dashboard/templates
-      - ./web/dashboard/static:/app/web/dashboard/static
     depends_on:
       - postgres
       - ml_service

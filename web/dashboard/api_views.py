@@ -409,6 +409,18 @@ def api_acknowledge_alert(request: HttpRequest, alert_id: str) -> JsonResponse:
 
 
 @require_GET
+def api_alert_count(request: HttpRequest) -> JsonResponse:
+    """Trả về số alert đang chờ xử lý."""
+    return JsonResponse({"pending": Alert.objects.filter(acknowledged=False).count()})
+
+
+@require_GET
+def api_health(request: HttpRequest) -> JsonResponse:
+    """Healthcheck cho Django API backend."""
+    return JsonResponse({"status": "ok"})
+
+
+@require_GET
 def api_system_health(request: HttpRequest) -> JsonResponse:
     ml_health: Dict[str, Any] = {"status": "offline"}
     alert_health: Dict[str, Any] = {"status": "offline"}

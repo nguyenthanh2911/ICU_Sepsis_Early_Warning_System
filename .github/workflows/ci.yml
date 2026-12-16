@@ -45,15 +45,31 @@ jobs:
       
       - name: Run integration tests
         run: pytest tests/integration/ -v --tb=short
-      
+
       - name: Upload coverage
         uses: codecov/codecov-action@v4
         with:
           file: coverage.xml
           fail_ci_if_error: false
 
+  frontend-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install and build Frontend SPA
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
   build:
-    needs: test
+    needs: [test, frontend-build]
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/update_t6h'
     
@@ -77,7 +93,7 @@ jobs:
         run: |
           docker compose up -d postgres mlflow
           sleep 20
-          docker compose up -d ml_service alert_service web
+          docker compose up -d ml_service alert_service web frontend
           sleep 15
           bash scripts/check_health.sh || true
           docker compose down

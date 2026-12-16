@@ -259,10 +259,6 @@ async def post_vitals(payload: VitalRequest) -> PredictionResponse:
 
     # Gửi alert sớm khi early_warning HIGH nhưng chưa CRITICAL
     if result.early_warning.early_warning_level == "HIGH" and not result.alert_triggered:
-        ew_msg = (
-            f"Nguy cơ sepsis {result.early_warning.early_warning_probability*100:.0f}% "
-            f"trong 30 phút tới"
-        )
         async with httpx.AsyncClient(timeout=5.0) as client:
             try:
                 await client.post(

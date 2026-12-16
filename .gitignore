@@ -74,6 +74,7 @@ ipython_config.py
 .env
 .env.*
 .venv/
+.venv-*/
 venv/
 ENV/
 env/
@@ -92,29 +93,20 @@ env/
 .DS_Store
 Thumbs.db
 
-# Project-specific
+# Project-specific data & artifacts
 data/raw/
 data/processed/
 data/synthetic/
 mlruns/
-*.parquet
-
-# Model / pipeline artifacts
 artifacts/
+*.parquet
 *.joblib
-
-
-# Data files
-data/raw/
-data/processed/
-data/synthetic/
 *.psv
 *.csv
 
-#skill agent
+# AI / editor helpers
 .continue/
-.github/
-*copilot-instructions.md
+.github/*copilot-instructions.md
 
 # Frontend
 node_modules/

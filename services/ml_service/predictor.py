@@ -232,10 +232,6 @@ class SepsisPredictor:
             self._ew_cache = {}
         self._ew_cache[patient_id] = ew_result
 
-        # Alert sớm nếu early_warning HIGH nhưng chưa CRITICAL
-        if early_warning.early_warning_level == "HIGH" and risk_level != "CRITICAL":
-            pass  # Có thể gửi alert riêng ở main.py
-
         return PredictionResponse(
             patient_id=patient_id,
             timestamp=ts,

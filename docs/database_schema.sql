@@ -65,21 +65,6 @@ CREATE TABLE IF NOT EXISTS predictions (
 );
 CREATE INDEX IF NOT EXISTS idx_predictions_patient_time ON predictions(patient_id, timestamp DESC);
 
--- DEPRECATED: prediction_results kept for backward compatibility.
--- Use 'predictions' table instead (matching PredictionORM).
-CREATE TABLE IF NOT EXISTS prediction_results (
-  result_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  patient_id VARCHAR(20) REFERENCES patients(patient_id),
-  timestamp TIMESTAMP NOT NULL,
-  risk_score FLOAT NOT NULL,
-  risk_level VARCHAR(20) NOT NULL,
-  sofa_score INT,
-  news2_score INT,
-  inference_ms FLOAT,
-  created_at TIMESTAMP DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS idx_pred_patient_time ON prediction_results(patient_id, timestamp DESC);
-
 CREATE TABLE IF NOT EXISTS alerts (
   alert_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   patient_id VARCHAR(20) REFERENCES patients(patient_id),
