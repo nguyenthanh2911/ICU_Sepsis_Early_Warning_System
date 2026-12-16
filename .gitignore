@@ -119,6 +119,7 @@ data/synthetic/
 # Frontend
 node_modules/
 frontend/dist/
+*.tsbuildinfo
 
 
 

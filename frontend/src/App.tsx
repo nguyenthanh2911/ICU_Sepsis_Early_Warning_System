@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { ThemeProvider } from './context/ThemeContext'
 import { AlertProvider } from './context/AlertContext'
 import { Layout } from './components/Layout'
+import { PatientsPage } from './pages/PatientsPage'
 
 function PlaceholderPage({ title }: { title: string }) {
   return (
@@ -19,7 +20,7 @@ export default function App() {
         <BrowserRouter>
           <Layout>
             <Routes>
-              <Route path="/" element={<PlaceholderPage title="Danh sách bệnh nhân ICU" />} />
+              <Route path="/" element={<PatientsPage />} />
               <Route path="/patients/:patientId" element={<PlaceholderPage title="Chi tiết bệnh nhân" />} />
               <Route path="/alerts" element={<PlaceholderPage title="Quản lý cảnh báo" />} />
               <Route path="/system" element={<PlaceholderPage title="Tổng quan hệ thống" />} />
