@@ -134,15 +134,23 @@ def load_production_model_with_metadata(model_name: str) -> Tuple[Any, Dict[str,
     model = mlflow.xgboost.load_model(model_uri)
 
     auroc: float | None = None
+    auprc: float | None = None
+    utility: float | None = None
+    optimal_threshold: float | None = None
     if run_id:
         try:
             run = client.get_run(run_id)
-            # Thử key chính xác "auroc", fallback qua test_auroc -> val_auroc -> train_auroc
-            for key in ("auroc", "test_auroc", "val_auroc", "train_auroc"):
-                auroc_val = run.data.metrics.get(key)
-                if auroc_val is not None:
-                    auroc = float(auroc_val)
+            rm = run.data.metrics or {}
+            for key in ("test_auroc", "auroc", "val_auroc", "train_auroc"):
+                if rm.get(key) is not None:
+                    auroc = float(rm[key])
                     break
+            if rm.get("test_auprc") is not None:
+                auprc = float(rm["test_auprc"])
+            if rm.get("test_utility") is not None:
+                utility = float(rm["test_utility"])
+            if rm.get("optimal_threshold") is not None:
+                optimal_threshold = float(rm["optimal_threshold"])
         except Exception:
             auroc = None
 
@@ -151,6 +159,9 @@ def load_production_model_with_metadata(model_name: str) -> Tuple[Any, Dict[str,
         "model_version": version,
         "model_stage": stage,
         "model_auroc": auroc,
+        "model_auprc": auprc,
+        "model_utility": utility,
+        "optimal_threshold": optimal_threshold,
         "model_uri": model_uri,
         "run_id": run_id,
     }

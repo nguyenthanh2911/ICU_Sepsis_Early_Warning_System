@@ -11,17 +11,19 @@ from xgboost import XGBClassifier
 
 
 DEFAULT_PARAMS: Dict[str, Any] = {
-    "n_estimators":     150,
-    "max_depth":        4,
+    "n_estimators":     300,
+    "max_depth":        5,
     "learning_rate":    0.05,
-    "subsample":        0.65,
-    "colsample_bytree": 0.65,
-    "min_child_weight": 20,
-    "gamma":            2.0,
+    "subsample":        0.75,
+    "colsample_bytree": 0.75,
+    "min_child_weight": 30,
+    "gamma":            1.5,
     "reg_alpha":        1.0,
     "reg_lambda":       3.0,
     "max_delta_step":   1,
-    "eval_metric":      ["auc", "logloss"],
+    "tree_method":      "hist",
+    "n_jobs":           -1,
+    "eval_metric":      ["auc", "aucpr"],
     "random_state":     42,
 }
 

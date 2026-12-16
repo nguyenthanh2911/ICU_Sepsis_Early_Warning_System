@@ -121,7 +121,7 @@ def build_physionet_features(
     # 1. MNAR indicators captured BEFORE forward-fill (exact measurement presence)
     # Use cumulative "ever measured up to current hour" within patient for clinical context
     if patient_col in out.columns:
-        grp_raw = out.groupby(patient_col, sort=False)
+        grp_raw = out.groupby(patient_col, sort=False, observed=True)
         out["lactate_measured"] = grp_raw["lactate"].transform(lambda s: s.notna().cummax().astype(np.float32))
         out["bilirubin_measured"] = grp_raw["bilirubin"].transform(lambda s: s.notna().cummax().astype(np.float32))
     else:
@@ -130,9 +130,9 @@ def build_physionet_features(
 
     # 2. Causal forward-fill per patient (strictly past → current, no backfill)
     if patient_col in out.columns:
-        out[VITAL_COLS] = out.groupby(patient_col, sort=False)[VITAL_COLS].ffill(limit=vital_ffill_limit)
-        out[LAB_COLS] = out.groupby(patient_col, sort=False)[LAB_COLS].ffill(limit=lab_ffill_limit)
-        out[DEMO_COLS] = out.groupby(patient_col, sort=False)[DEMO_COLS].ffill()
+        out[VITAL_COLS] = out.groupby(patient_col, sort=False, observed=True)[VITAL_COLS].ffill(limit=vital_ffill_limit)
+        out[LAB_COLS] = out.groupby(patient_col, sort=False, observed=True)[LAB_COLS].ffill(limit=lab_ffill_limit)
+        out[DEMO_COLS] = out.groupby(patient_col, sort=False, observed=True)[DEMO_COLS].ffill()
     else:
         out[VITAL_COLS] = out[VITAL_COLS].ffill(limit=vital_ffill_limit)
         out[LAB_COLS] = out[LAB_COLS].ffill(limit=lab_ffill_limit)
@@ -151,15 +151,15 @@ def build_physionet_features(
     out["news2_score"] = _vectorized_news2(out)
     out["qsofa_score"] = _vectorized_qsofa(out)
 
-    # 5. 6-hour causal rolling statistics & trend delta for 6 core vitals
+    # 5. 6-hour causal rolling statistics & trend delta for 6 core vitals (vectorized)
     if patient_col in out.columns:
-        g = out.groupby(patient_col, sort=False)
+        g = out.groupby(patient_col, sort=False, observed=True)
         for v in ROLLING_VITALS:
             roll = g[v].rolling(window=6, min_periods=1)
             out[f"{v}_mean_6h"] = roll.mean().reset_index(level=0, drop=True).astype(np.float32)
             out[f"{v}_std_6h"] = roll.std(ddof=0).reset_index(level=0, drop=True).fillna(0.0).astype(np.float32)
-            first_6h = roll.apply(lambda arr: arr[0], raw=True).reset_index(level=0, drop=True)
-            out[f"{v}_delta_6h"] = (out[v] - first_6h).astype(np.float32)
+            base_val = g[v].shift(5).fillna(g[v].transform("first"))
+            out[f"{v}_delta_6h"] = (out[v] - base_val).astype(np.float32)
     else:
         for v in ROLLING_VITALS:
             roll = out[v].rolling(window=6, min_periods=1)
