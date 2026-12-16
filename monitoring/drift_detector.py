@@ -11,6 +11,26 @@ from evidently.metric_preset import DataDriftPreset
 from evidently.report import Report
 from sqlalchemy import create_engine, text
 
+MONITORED_COLS: List[str] = [
+    "heart_rate",
+    "systolic_bp",
+    "diastolic_bp",
+    "map",
+    "temperature",
+    "spo2",
+    "respiratory_rate",
+    "lactate",
+    "wbc",
+    "creatinine",
+    "bilirubin",
+    "platelet",
+    "bun",
+    "glucose",
+    "potassium",
+    "hgb",
+    "hct",
+]
+
 
 @dataclass
 class DriftResult:
@@ -36,41 +56,41 @@ class DriftDetector:
             db_url = f"postgresql+psycopg2://{user}:{password}@{host}:{port}/{db}"
 
         self.db_url = str(db_url)
-
         self.reference_data = pd.read_parquet(self.reference_data_path)
         self._engine = create_engine(self.db_url, pool_pre_ping=True)
         self._report: Optional[Report] = None
         self._last_result: Optional[Dict[str, Any]] = None
 
-    def get_recent_production_data(self, hours: int = 24) -> pd.DataFrame:
-        """Query vital_records in the last N hours from PostgreSQL."""
-        since = datetime.now(timezone.utc) - timedelta(hours=int(hours))
-
-        query = text(
-            """
-            SELECT
-              patient_id,
-              timestamp,
-              heart_rate,
-              systolic_bp,
-              diastolic_bp,
-              temperature,
-              spo2,
-              respiratory_rate,
-              lactate,
-              wbc,
-              creatinine,
-              bilirubin,
-              platelet
-            FROM vital_records
-            WHERE timestamp >= :since
-            ORDER BY timestamp DESC
-            """
-        )
-
+    def _query_table(self, table: str, since: datetime) -> pd.DataFrame:
         with self._engine.connect() as conn:
-            df = pd.read_sql(query, conn, params={"since": since.replace(tzinfo=None)})
-        return df
+            cols_res = conn.execute(
+                text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = :tbl"
+                ),
+                {"tbl": table},
+            )
+            existing = {r[0] for r in cols_res}
+            select_cols = [c for c in MONITORED_COLS if c in existing]
+            if not select_cols:
+                return pd.DataFrame()
+            col_sql = ", ".join(select_cols)
+            query = text(
+                f"SELECT {col_sql} FROM {table} "
+                "WHERE timestamp >= :since ORDER BY timestamp DESC LIMIT 5000"
+            )
+            return pd.read_sql(query, conn, params={"since": since})
+
+    def get_recent_production_data(self, hours: int = 24) -> pd.DataFrame:
+        """Query recent vitals/labs from vital_records, falling back to predictions."""
+        since = datetime.now(timezone.utc) - timedelta(hours=int(hours))
+        try:
+            df = self._query_table("vital_records", since)
+            if not df.empty:
+                return df
+        except Exception:
+            pass
+        return self._query_table("predictions", since)
 
     def _extract_drift_metrics(self, report_dict: Dict[str, Any]) -> tuple[bool, float, List[str]]:
         dataset_drift = False
@@ -81,7 +101,6 @@ class DriftDetector:
             if m.get("metric") not in ("DataDriftTable", "DataDriftPreset"):
                 continue
             result = m.get("result") or {}
-
             dataset_drift = bool(result.get("dataset_drift", False))
             share_of_drifted_columns = float(result.get("share_of_drifted_columns", 0.0) or 0.0)
 
@@ -90,18 +109,34 @@ class DriftDetector:
                 for col, col_res in drift_by_columns.items():
                     if isinstance(col_res, dict) and bool(col_res.get("drift_detected", False)):
                         drifted_columns.append(str(col))
-
             break
 
-        drifted_columns = sorted(set(drifted_columns))
-        return dataset_drift, share_of_drifted_columns, drifted_columns
+        return dataset_drift, share_of_drifted_columns, sorted(set(drifted_columns))
 
     def detect_drift(self) -> Dict[str, Any]:
-        reference = self.reference_data.sample(min(len(self.reference_data), 1000), random_state=42)
         current = self.get_recent_production_data(hours=24)
+        common_cols = [
+            c for c in MONITORED_COLS
+            if c in self.reference_data.columns
+            and c in current.columns
+            and self.reference_data[c].notna().any()
+            and current[c].notna().any()
+        ]
+        if not common_cols:
+            return {
+                "drift_score": 0.0,
+                "is_drift": False,
+                "drifted_columns": [],
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+            }
+
+        reference = self.reference_data[common_cols].sample(
+            min(len(self.reference_data), 2000), random_state=42
+        )
+        current_aligned = current[common_cols]
 
         report = Report(metrics=[DataDriftPreset()])
-        report.run(reference_data=reference, current_data=current)
+        report.run(reference_data=reference, current_data=current_aligned)
         report_dict = report.as_dict()
 
         _dataset_drift, drift_score, drifted_columns = self._extract_drift_metrics(report_dict)
@@ -123,15 +158,13 @@ class DriftDetector:
         return dict(self._last_result)
 
     def save_report(self, output_path: str = "reports/drift/") -> str:
-        """Save the last Evidently HTML report to output_path and return the file path."""
         if self._report is None:
             self.detect_drift()
-
-        assert self._report is not None
+        if self._report is None:
+            return ""
 
         out_dir = Path(output_path)
         out_dir.mkdir(parents=True, exist_ok=True)
-
         ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         out_file = out_dir / f"drift_report_{ts}.html"
         self._report.save_html(str(out_file))

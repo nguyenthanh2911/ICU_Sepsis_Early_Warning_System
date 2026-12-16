@@ -82,24 +82,39 @@ def check_drift(reference_path: str, db_url: str | None) -> dict:
 
 @task
 def run_training(data_path: str, experiment_name: str, model_name: str) -> dict:
-    # Run training as a subprocess
-    cmd = [
-        "python",
-        "ml/train.py",
-        "--data",
-        data_path,
-        "--experiment-name",
-        experiment_name,
-        "--model-name",
-        model_name,
-    ]
+    from pathlib import Path
+
+    if Path("data/processed/physionet_train.parquet").exists():
+        cmd = [
+            "python",
+            "-m",
+            "ml.train",
+            "--source",
+            "physionet",
+            "--experiment-name",
+            experiment_name,
+            "--model-name",
+            model_name,
+        ]
+    else:
+        cmd = [
+            "python",
+            "-m",
+            "ml.train",
+            "--source",
+            "synthetic",
+            "--data",
+            data_path,
+            "--experiment-name",
+            experiment_name,
+            "--model-name",
+            model_name,
+        ]
 
     subprocess.run(cmd, check=True)
 
-    # Read latest run metrics from MLflow
     mlflow.set_tracking_uri(_get_tracking_uri())
     run_id, metrics = _get_latest_run_metrics(experiment_name)
-
     return {"auroc": float(metrics.get("test_auroc", 0.0)), "run_id": str(run_id or "")}
 
 
@@ -126,7 +141,7 @@ def compare_and_promote(new_metrics: dict, model_name: str) -> bool:
 def retrain_flow(
     reference_path: str = "data/processed/features_train.parquet",
     data_path: str = "data/synthetic/icu_data_synthetic.csv",
-    experiment_name: str = "CNM-Sepsis-T6H",
+    experiment_name: str = "CNM-Sepsis-PhysioNet2019",
     model_name: str = "sepsis_xgboost_t6h",
 ):
     mlflow.set_tracking_uri(_get_tracking_uri())
