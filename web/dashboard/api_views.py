@@ -111,6 +111,7 @@ def api_patients_list(request: HttpRequest) -> JsonResponse:
                     "heart_rate": row.heart_rate,
                     "systolic_bp": row.systolic_bp,
                     "diastolic_bp": row.diastolic_bp,
+                    "map": row.map,
                     "temperature": row.temperature,
                     "spo2": row.spo2,
                     "respiratory_rate": row.respiratory_rate,
@@ -168,20 +169,36 @@ def api_patient_detail(request: HttpRequest, patient_id: str) -> JsonResponse:
     except Exception:
         pass
 
+    def _latest_non_null(attr: str) -> Any:
+        val = ml_vitals.get(attr)
+        if val is not None:
+            return val
+        for r in reversed(records):
+            v = getattr(r, attr, None)
+            if v is not None:
+                return v
+        return None
+
     vitals = {
-        "heart_rate": ml_vitals.get("heart_rate", latest_pred.heart_rate),
-        "systolic_bp": ml_vitals.get("systolic_bp", latest_pred.systolic_bp),
-        "diastolic_bp": ml_vitals.get("diastolic_bp", latest_pred.diastolic_bp),
-        "temperature": ml_vitals.get("temperature", latest_pred.temperature),
-        "spo2": ml_vitals.get("spo2", latest_pred.spo2),
-        "respiratory_rate": ml_vitals.get("respiratory_rate", latest_pred.respiratory_rate),
+        "heart_rate": _latest_non_null("heart_rate"),
+        "systolic_bp": _latest_non_null("systolic_bp"),
+        "diastolic_bp": _latest_non_null("diastolic_bp"),
+        "map": _latest_non_null("map"),
+        "temperature": _latest_non_null("temperature"),
+        "spo2": _latest_non_null("spo2"),
+        "respiratory_rate": _latest_non_null("respiratory_rate"),
     }
     labs = {
-        "lactate": ml_vitals.get("lactate", latest_pred.lactate),
-        "wbc": ml_vitals.get("wbc", latest_pred.wbc),
-        "creatinine": ml_vitals.get("creatinine", latest_pred.creatinine),
-        "bilirubin": ml_vitals.get("bilirubin", latest_pred.bilirubin),
-        "platelet": ml_vitals.get("platelet", latest_pred.platelet),
+        "lactate": _latest_non_null("lactate"),
+        "wbc": _latest_non_null("wbc"),
+        "creatinine": _latest_non_null("creatinine"),
+        "bilirubin": _latest_non_null("bilirubin"),
+        "platelet": _latest_non_null("platelet"),
+        "bun": _latest_non_null("bun"),
+        "glucose": _latest_non_null("glucose"),
+        "potassium": _latest_non_null("potassium"),
+        "hgb": _latest_non_null("hgb"),
+        "hct": _latest_non_null("hct"),
     }
 
     if not shap_features:

@@ -6,6 +6,8 @@ __pycache__
 data/raw/*
 data/processed/*
 data/synthetic/*
+data/physionet2019
+eda_outputs
 mlruns
 coverage.xml
 *.pyc

@@ -25,10 +25,12 @@ CREATE TABLE IF NOT EXISTS vital_records (
   record_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   patient_id VARCHAR(20) REFERENCES patients(patient_id),
   timestamp TIMESTAMP NOT NULL,
-  heart_rate FLOAT, systolic_bp FLOAT, diastolic_bp FLOAT,
+  heart_rate FLOAT, systolic_bp FLOAT, diastolic_bp FLOAT, map FLOAT,
   temperature FLOAT, spo2 FLOAT, respiratory_rate FLOAT,
   lactate FLOAT, wbc FLOAT, creatinine FLOAT,
-  bilirubin FLOAT, platelet FLOAT
+  bilirubin FLOAT, platelet FLOAT,
+  bun FLOAT, glucose FLOAT, potassium FLOAT, hgb FLOAT, hct FLOAT,
+  age FLOAT, gender FLOAT
 );
 CREATE INDEX IF NOT EXISTS idx_vital_patient_time ON vital_records(patient_id, timestamp DESC);
 
@@ -43,10 +45,11 @@ CREATE TABLE IF NOT EXISTS predictions (
   sofa_score                INT NOT NULL,
   news2_score               INT NOT NULL,
   inference_time_ms         DOUBLE PRECISION NOT NULL,
-  -- raw vitals (nullable)
+  -- raw vitals & labs (nullable, PhysioNet 2019 schema)
   heart_rate                DOUBLE PRECISION,
   systolic_bp               DOUBLE PRECISION,
   diastolic_bp              DOUBLE PRECISION,
+  map                       DOUBLE PRECISION,
   temperature               DOUBLE PRECISION,
   spo2                      DOUBLE PRECISION,
   respiratory_rate          DOUBLE PRECISION,
@@ -55,6 +58,13 @@ CREATE TABLE IF NOT EXISTS predictions (
   creatinine                DOUBLE PRECISION,
   bilirubin                 DOUBLE PRECISION,
   platelet                  DOUBLE PRECISION,
+  bun                       DOUBLE PRECISION,
+  glucose                   DOUBLE PRECISION,
+  potassium                 DOUBLE PRECISION,
+  hgb                       DOUBLE PRECISION,
+  hct                       DOUBLE PRECISION,
+  age                       DOUBLE PRECISION,
+  gender                    DOUBLE PRECISION,
   -- early warning scores (nullable)
   early_warning_probability DOUBLE PRECISION,
   early_warning_level       VARCHAR(16),

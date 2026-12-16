@@ -16,10 +16,10 @@ class Prediction(models.Model):
     news2_score = models.IntegerField()
     inference_time_ms = models.FloatField()
 
-    # THÊM MỚI
     heart_rate = models.FloatField(null=True, blank=True)
     systolic_bp = models.FloatField(null=True, blank=True)
     diastolic_bp = models.FloatField(null=True, blank=True)
+    map = models.FloatField(null=True, blank=True)
     temperature = models.FloatField(null=True, blank=True)
     spo2 = models.FloatField(null=True, blank=True)
     respiratory_rate = models.FloatField(null=True, blank=True)
@@ -28,6 +28,13 @@ class Prediction(models.Model):
     creatinine = models.FloatField(null=True, blank=True)
     bilirubin = models.FloatField(null=True, blank=True)
     platelet = models.FloatField(null=True, blank=True)
+    bun = models.FloatField(null=True, blank=True)
+    glucose = models.FloatField(null=True, blank=True)
+    potassium = models.FloatField(null=True, blank=True)
+    hgb = models.FloatField(null=True, blank=True)
+    hct = models.FloatField(null=True, blank=True)
+    age = models.FloatField(null=True, blank=True)
+    gender = models.FloatField(null=True, blank=True)
 
     # Early warning columns
     early_warning_probability = models.FloatField(null=True, blank=True)

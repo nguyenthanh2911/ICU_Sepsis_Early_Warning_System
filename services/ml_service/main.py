@@ -44,10 +44,11 @@ class PredictionORM(Base):
     news2_score = Column(Integer, nullable=False)
     inference_time_ms = Column(Float, nullable=False)
 
-    # THÊM MỚI — raw vitals
+    # Raw vitals & labs (PhysioNet 2019 canonical schema)
     heart_rate = Column(Float, nullable=True)
     systolic_bp = Column(Float, nullable=True)
     diastolic_bp = Column(Float, nullable=True)
+    map = Column(Float, nullable=True)
     temperature = Column(Float, nullable=True)
     spo2 = Column(Float, nullable=True)
     respiratory_rate = Column(Float, nullable=True)
@@ -56,6 +57,13 @@ class PredictionORM(Base):
     creatinine = Column(Float, nullable=True)
     bilirubin = Column(Float, nullable=True)
     platelet = Column(Float, nullable=True)
+    bun = Column(Float, nullable=True)
+    glucose = Column(Float, nullable=True)
+    potassium = Column(Float, nullable=True)
+    hgb = Column(Float, nullable=True)
+    hct = Column(Float, nullable=True)
+    age = Column(Float, nullable=True)
+    gender = Column(Float, nullable=True)
 
     # THÊM MỚI — early warning scores
     early_warning_probability = Column(Float, nullable=True)
@@ -132,10 +140,11 @@ async def lifespan(app: FastAPI):
     _ensure_columns(
         "predictions",
         {
-            # Raw vitals columns (nullable)
+            # Raw vitals & labs columns (nullable, PhysioNet 2019)
             "heart_rate": "DOUBLE PRECISION",
             "systolic_bp": "DOUBLE PRECISION",
             "diastolic_bp": "DOUBLE PRECISION",
+            "map": "DOUBLE PRECISION",
             "temperature": "DOUBLE PRECISION",
             "spo2": "DOUBLE PRECISION",
             "respiratory_rate": "DOUBLE PRECISION",
@@ -144,6 +153,13 @@ async def lifespan(app: FastAPI):
             "creatinine": "DOUBLE PRECISION",
             "bilirubin": "DOUBLE PRECISION",
             "platelet": "DOUBLE PRECISION",
+            "bun": "DOUBLE PRECISION",
+            "glucose": "DOUBLE PRECISION",
+            "potassium": "DOUBLE PRECISION",
+            "hgb": "DOUBLE PRECISION",
+            "hct": "DOUBLE PRECISION",
+            "age": "DOUBLE PRECISION",
+            "gender": "DOUBLE PRECISION",
             # Early warning columns (nullable)
             "early_warning_probability": "DOUBLE PRECISION",
             "early_warning_level": "VARCHAR(16)",
@@ -209,10 +225,11 @@ async def post_vitals(payload: VitalRequest) -> PredictionResponse:
             sofa_score=int(result.sofa_score),
             news2_score=int(result.news2_score),
             inference_time_ms=float(result.inference_time_ms),
-            # THÊM MỚI — lưu raw vitals từ payload gốc
+            # Raw vitals & labs
             heart_rate=payload.heart_rate,
             systolic_bp=payload.systolic_bp,
             diastolic_bp=payload.diastolic_bp,
+            map=payload.map,
             temperature=payload.temperature,
             spo2=payload.spo2,
             respiratory_rate=payload.respiratory_rate,
@@ -221,6 +238,13 @@ async def post_vitals(payload: VitalRequest) -> PredictionResponse:
             creatinine=payload.creatinine,
             bilirubin=payload.bilirubin,
             platelet=payload.platelet,
+            bun=payload.bun,
+            glucose=payload.glucose,
+            potassium=payload.potassium,
+            hgb=payload.hgb,
+            hct=payload.hct,
+            age=payload.age,
+            gender=payload.gender,
             # THÊM MỚI — early warning scores
             early_warning_probability=result.early_warning.early_warning_probability,
             early_warning_level=result.early_warning.early_warning_level,
@@ -300,5 +324,9 @@ async def get_health() -> HealthResponse:
         status="ok",
         model_version=str(predictor.model_version),
         model_auroc=float(predictor.model_auroc),
+        model_auprc=float(getattr(predictor, "model_auprc", 0.0)),
+        model_utility=float(getattr(predictor, "model_utility", 0.0)),
+        optimal_threshold=float(getattr(predictor, "optimal_threshold", 0.55)),
+        dataset=str(getattr(predictor, "dataset", "PhysioNet/CinC Challenge 2019")),
         uptime_seconds=float(uptime),
     )
