@@ -116,6 +116,10 @@ data/synthetic/
 .github/
 *copilot-instructions.md
 
+# Frontend
+node_modules/
+frontend/dist/
+
 
 
 
