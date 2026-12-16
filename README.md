@@ -1,4 +1,4 @@
-﻿# 🏥 ICU Sepsis Early Warning System
+# 🏥 ICU Sepsis Early Warning System
 
 ![CI](https://github.com/nguyenthanh2911/ICU_Sepsis_Early_Warning_System/actions/workflows/ci.yml/badge.svg) ![Python](https://img.shields.io/badge/python-3.10-blue?logo=python) ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react) ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript) ![TailwindCSS](https://img.shields.io/badge/Tailwind-3.4-06B6D4?logo=tailwindcss) ![FastAPI](https://img.shields.io/badge/FastAPI-0.110-009688?logo=fastapi) ![Django](https://img.shields.io/badge/Django-5.0-092E20?logo=django) ![XGBoost](https://img.shields.io/badge/XGBoost-2.0-orange) ![MLflow](https://img.shields.io/badge/MLflow-2.11-blue?logo=mlflow) ![Docker](https://img.shields.io/badge/Docker--Compose-2496ED?logo=docker) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-4169E1?logo=postgresql) ![Prefect](https://img.shields.io/badge/Prefect-2.19-7B46E6) ![Prometheus](https://img.shields.io/badge/Prometheus-E6522C?logo=prometheus) ![Grafana](https://img.shields.io/badge/Grafana-F46800?logo=grafana)
 
