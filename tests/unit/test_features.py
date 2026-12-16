@@ -1,10 +1,6 @@
-"""Unit tests for feature engineering: clinical scores and rolling vitals features."""
+"""Unit tests for clinical scores (SOFA, NEWS2, qSOFA)."""
 
 from __future__ import annotations
-
-import numpy as np
-import pandas as pd
-import pytest
 
 from feature_engineering.clinical_scores import (
     calculate_news2,
@@ -148,65 +144,3 @@ class TestQSOFA:
 
     def test_qsofa_returns_int(self):
         assert isinstance(calculate_qsofa({"respiratory_rate": 18, "systolic_bp": 110}), int)
-
-
-# ---------------------------------------------------------------------------
-# TestRollingFeatures
-# ---------------------------------------------------------------------------
-
-class TestRollingFeatures:
-    """Tests for add_rolling_features()."""
-
-    @pytest.fixture
-    def sample_df(self):
-        """A minimal dataframe with 10 records for one patient."""
-        return pd.DataFrame(
-            {
-                "patient_id": ["P001"] * 10,
-                "timestamp": pd.date_range("2024-01-01", periods=10, freq="5min"),
-                "heart_rate": np.random.normal(80, 5, 10),
-                "systolic_bp": np.random.normal(120, 10, 10),
-                "diastolic_bp": np.random.normal(80, 5, 10),
-                "temperature": np.random.normal(37, 0.3, 10),
-                "spo2": np.random.normal(98, 1, 10),
-                "respiratory_rate": np.random.normal(16, 2, 10),
-            }
-        )
-
-    def test_rolling_adds_mean_columns(self, sample_df):
-        from feature_engineering.vitals_features import add_rolling_features
-
-        result = add_rolling_features(sample_df)
-        assert "heart_rate_mean_15m" in result.columns
-
-    def test_rolling_adds_std_columns(self, sample_df):
-        from feature_engineering.vitals_features import add_rolling_features
-
-        result = add_rolling_features(sample_df)
-        assert "heart_rate_std_60m" in result.columns
-
-    def test_rolling_adds_trend_column(self, sample_df):
-        from feature_engineering.vitals_features import add_rolling_features
-
-        result = add_rolling_features(sample_df)
-        assert "heart_rate_trend_15m" in result.columns
-
-    def test_rolling_no_rows_lost(self, sample_df):
-        from feature_engineering.vitals_features import add_rolling_features
-
-        result = add_rolling_features(sample_df)
-        assert len(result) == len(sample_df)
-
-    def test_rolling_all_vitals_have_mean(self, sample_df):
-        from feature_engineering.vitals_features import add_rolling_features
-
-        result = add_rolling_features(sample_df)
-        for vital in ["heart_rate", "systolic_bp", "diastolic_bp", "temperature", "spo2", "respiratory_rate"]:
-            assert f"{vital}_mean_15m" in result.columns, f"Missing {vital}_mean_15m"
-
-    def test_rolling_values_are_finite(self, sample_df):
-        from feature_engineering.vitals_features import add_rolling_features
-
-        result = add_rolling_features(sample_df)
-        numeric_cols = result.select_dtypes(include=[np.number]).columns
-        assert not result[numeric_cols].isin([np.inf, -np.inf]).any().any()

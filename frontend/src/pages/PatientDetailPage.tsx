@@ -627,6 +627,7 @@ export function PatientDetailPage() {
                         stroke="#06b6d4"
                         strokeWidth={2.5}
                         fill="url(#riskFill)"
+                        isAnimationActive={false}
                       />
                     </AreaChart>
                   ) : (
@@ -644,9 +645,9 @@ export function PatientDetailPage() {
                         }}
                       />
                       <Legend wrapperStyle={{ fontSize: '11px' }} />
-                      <Line type="monotone" dataKey="hr" name="HR (bpm)" stroke="#f43f5e" strokeWidth={2} dot={false} />
-                      <Line type="monotone" dataKey="spo2" name="SpO₂ (%)" stroke="#06b6d4" strokeWidth={2} dot={false} />
-                      <Line type="monotone" dataKey="sbp" name="SBP (mmHg)" stroke="#a855f7" strokeWidth={2} dot={false} />
+                      <Line type="monotone" dataKey="hr" name="HR (bpm)" stroke="#f43f5e" strokeWidth={2} dot={false} isAnimationActive={false} />
+                      <Line type="monotone" dataKey="spo2" name="SpO₂ (%)" stroke="#06b6d4" strokeWidth={2} dot={false} isAnimationActive={false} />
+                      <Line type="monotone" dataKey="sbp" name="SBP (mmHg)" stroke="#a855f7" strokeWidth={2} dot={false} isAnimationActive={false} />
                     </LineChart>
                   )}
                 </ResponsiveContainer>
@@ -682,7 +683,7 @@ export function PatientDetailPage() {
                         }}
                       />
                       <ReferenceLine x={0} stroke="#64748b" />
-                      <Bar dataKey="value" name="SHAP value" radius={[4, 4, 4, 4]}>
+                      <Bar dataKey="value" name="SHAP value" radius={[4, 4, 4, 4]} isAnimationActive={false}>
                         {shapChartData.map((entry, idx) => (
                           <Cell key={idx} fill={entry.value >= 0 ? '#f43f5e' : '#10b981'} />
                         ))}

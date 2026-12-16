@@ -1,70 +1,60 @@
-"""Integration tests for the full data → feature → prediction pipeline."""
+"""Integration tests for the full data → clinical scores → early warning → T+6h labeling pipeline."""
 
 from __future__ import annotations
 
-import numpy as np
-import pandas as pd
 import pytest
 
 
 # ---------------------------------------------------------------------------
-# TestFullFeaturePipeline
+# TestClinicalAndEarlyWarningPipeline
 # ---------------------------------------------------------------------------
 
-class TestFullFeaturePipeline:
-    """End-to-end test: generate synthetic data → FeatureBuilder → assert columns."""
+class TestClinicalAndEarlyWarningPipeline:
+    """End-to-end test: generate synthetic data → clinical scores → EarlyWarningPredictor."""
 
     @pytest.fixture(scope="class")
-    def pipeline_result(self):
-        """Run the full pipeline once and share the result across tests."""
+    def sample_df(self):
         from data_pipeline.data_generator import ICUSepsisGenerator
-        from feature_engineering.feature_builder import FeatureBuilder
 
         gen = ICUSepsisGenerator(n_patients=2, hours=1, interval_minutes=5)
-        df = gen.generate_dataframe()
+        return gen.generate_dataframe()
 
-        builder = FeatureBuilder()
-        result = builder.build(df)
-        return result
+    def test_clinical_scores_computed_for_all_rows(self, sample_df):
+        from feature_engineering.clinical_scores import (
+            calculate_news2,
+            calculate_qsofa,
+            calculate_sofa,
+        )
 
-    def test_result_not_empty(self, pipeline_result):
-        assert not pipeline_result.empty
+        sofa = sample_df.apply(calculate_sofa, axis=1)
+        news2 = sample_df.apply(calculate_news2, axis=1)
+        qsofa = sample_df.apply(calculate_qsofa, axis=1)
 
-    def test_result_has_rows(self, pipeline_result):
-        assert len(pipeline_result) > 0
+        assert len(sofa) == len(sample_df)
+        assert (sofa >= 0).all()
+        assert (news2 >= 0).all()
+        assert qsofa.between(0, 2).all()
 
-    def test_sofa_score_column_present(self, pipeline_result):
-        assert "sofa_score" in pipeline_result.columns
+    def test_early_warning_predictor_returns_valid_output(self, sample_df):
+        from ml.early_warning import EarlyWarningPredictor
 
-    def test_news2_score_column_present(self, pipeline_result):
-        assert "news2_score" in pipeline_result.columns
+        ew = EarlyWarningPredictor()
+        first_pid = sample_df["patient_id"].iloc[0]
+        rows = sample_df[sample_df["patient_id"] == first_pid].head(6)
 
-    def test_qsofa_score_column_present(self, pipeline_result):
-        assert "qsofa_score" in pipeline_result.columns
+        result = None
+        for _, row in rows.iterrows():
+            result = ew.predict_early_warning(
+                patient_id=first_pid,
+                current_vitals=row.to_dict(),
+                risk_score_t6h=0.45,
+            )
 
-    def test_rolling_mean_column_present(self, pipeline_result):
-        assert "heart_rate_mean_15m" in pipeline_result.columns
-
-    def test_sofa_score_non_negative(self, pipeline_result):
-        assert (pipeline_result["sofa_score"] >= 0).all()
-
-    def test_news2_score_non_negative(self, pipeline_result):
-        assert (pipeline_result["news2_score"] >= 0).all()
-
-    def test_no_inf_values(self, pipeline_result):
-        num_cols = pipeline_result.select_dtypes(include=[np.number]).columns
-        assert not pipeline_result[num_cols].isin([np.inf, -np.inf]).any().any()
-
-    def test_patient_id_preserved(self, pipeline_result):
-        assert "patient_id" in pipeline_result.columns
-        assert pipeline_result["patient_id"].nunique() == 2
-
-    def test_raw_vitals_dropped(self, pipeline_result):
-        """FeatureBuilder drops raw vitals columns after feature extraction."""
-        dropped = ["heart_rate", "systolic_bp", "diastolic_bp",
-                   "temperature", "spo2", "respiratory_rate"]
-        for col in dropped:
-            assert col not in pipeline_result.columns, f"Column '{col}' should have been dropped"
+        assert result is not None
+        assert 0.0 <= result["early_warning_probability"] <= 1.0
+        assert result["early_warning_level"] in {"LOW", "MEDIUM", "HIGH"}
+        assert result["time_window_minutes"] == 360
+        assert isinstance(result["contributing_factors"], list)
 
 
 # ---------------------------------------------------------------------------
