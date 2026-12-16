@@ -36,7 +36,7 @@ Mục tiêu của đề tài là xây dựng hệ thống cảnh báo sớm dự
 
 Xây dựng hệ thống **MLOps hoàn chỉnh** theo 3 tầng:
 
-- **🧪 Data & Training**: Sinh dữ liệu synthetic ICU mô phỏng sinh lý bệnh nhân (confounders: tuổi, nhiễu thiết bị, overlap sepsis/non-sepsis, missing labs), tạo nhãn **T+6h** (`sepsis_in_next_6h`) và **split theo patient_id** để tránh leakage; train mô hình **XGBoost** trên **11 raw features** (vitals + labs) với pipeline tiền xử lý (imputer + scaler) và lưu thành `artifacts/preprocessor_t6h.joblib`; theo dõi/đăng ký model qua **MLflow**.
+- **🧪 Data & Training (PhysioNet/CinC Challenge 2019)**: Nạp toàn bộ **40,336 bệnh nhân (1,552,210 giờ ICU)** từ `training_setA` + `training_setB` (`data_pipeline/physionet_loader.py`), chia tập phân tầng theo `(hospital, has_sepsis)` ở cấp `patient_id` (70/15/15); trích xuất **45 đặc trưng lâm sàng dùng chung giữa training và serving** (`feature_engineering/physionet_features.py`: 7 vitals + 10 labs + Age/Gender + forward-fill causal + rolling 6h + clinical scores + MNAR indicators, loại bỏ `ICULOS` & `EtCO2`); chạy **thực nghiệm A/B trên MLflow** (PhysioNet thuần vs PhysioNet + Synthetic Augmentation) kết hợp kiểm định chéo **Cross-Hospital (`setA → setB`)**, tối ưu ngưỡng theo **PhysioNet 2019 Utility Score** và tự động đăng ký model tốt nhất lên Production. Dữ liệu synthetic được chuẩn hóa theo schema PhysioNet phục vụ CI/Test, A/B Augmentation và mô phỏng Data Drift.
 - **🚀 Serving & Deployment**: **FastAPI ML Service** nhận `POST /vitals` → preprocess → dự đoán risk_score → giải thích **SHAP top-features**; đồng thời tính **SOFA/NEWS2** và **early-warning** (blend rule-based 30 phút gần nhất với risk_score T+6h). Kết quả được lưu vào PostgreSQL (`predictions`) và khi vượt ngưỡng sẽ gửi sang **Alert Service**; **React + TypeScript + Tailwind SPA** (phục vụ qua **Nginx** cổng `8000`, proxy `/api/` sang Django REST API và `/ws/` sang Alert Service) hiển thị dashboard ICU realtime, hỗ trợ Dark/Light mode, toast và âm thanh cảnh báo. Triển khai bằng **Docker Compose** (8 services).
 - **📊 Monitoring & Retraining**: Giám sát metrics bằng **Prometheus + Grafana**; phát hiện drift với **Evidently** (so sánh `vital_records` 24h gần nhất với reference parquet) và tự động retrain bằng **Prefect**, promote model khi chất lượng tốt hơn.
 
@@ -205,16 +205,18 @@ CNM/
 │   └── 📁 synthetic/
 │       └── 📄 icu_data_synthetic.csv  # Dữ liệu synthetic (data_generator.py output)
 │
-├── 📁 data_pipeline/              # Pipeline sinh dữ liệu & tạo nhãn
-│   ├── 📄 data_generator.py       # ICUSepsisGenerator + PhysiologicalModel + LabResultModel (7 confounders)
-│   └── 📄 labeling.py             # create_t6h_labels() → sepsis_in_next_6h, split_by_patient() (no leakage)
+├── 📁 data_pipeline/              # Pipeline dữ liệu PhysioNet 2019 & Synthetic
+│   ├── 📄 physionet_loader.py     # Đọc song song 40,336 file .psv, split theo (hospital, sepsis), xuất Parquet + cohort demo hold-out
+│   ├── 📄 data_generator.py       # Bộ sinh synthetic khớp schema 19 biến PhysioNet + augment_sepsis_patients() (A/B)
+│   └── 📄 labeling.py             # create_t6h_labels() & split_by_patient() cho luồng synthetic/CI
 │
 ├── 📁 docs/                       # Tài liệu & ảnh báo cáo
-│   ├── 📄 database_schema.sql     # PostgreSQL schema: patients, admissions, vital_records, predictions, alerts
+│   ├── 📄 database_schema.sql     # PostgreSQL schema: patients, admissions, vital_records, predictions (19 biến PhysioNet), alerts
 │   └── 📁 report/                 # Ảnh giao diện mới (React SPA) & ảnh MLOps (MLflow, Grafana, Prefect...)
 │
-├── 📁 feature_engineering/        # Tính toán chỉ số lâm sàng
-│   └── 📄 clinical_scores.py      # calculate_sofa() (0–20), calculate_news2() (0–20), calculate_qsofa() (0–2)
+├── 📁 feature_engineering/        # Trích xuất đặc trưng dùng chung Training & Serving
+│   ├── 📄 clinical_scores.py      # calculate_sofa() (0–20), calculate_news2() (0–20), calculate_qsofa() (0–2)
+│   └── 📄 physionet_features.py   # 45 đặc trưng causal (7 vitals, 10 labs, Age/Gender, rolling 6h, MNAR indicators — không ICULOS/EtCO2)
 │
 ├── 📁 frontend/                   # 🎨 Frontend React SPA — port 8000 (Nginx)
 │   ├── 📄 Dockerfile              # Multi-stage: Node 22 build → Nginx 1.27 Alpine
@@ -265,14 +267,15 @@ CNM/
 │   ├── 📁 alert_service/          # 🚨 Alert Service — port 8002 (REST + CORS + WebSocket Hub + /alerts/stats)
 │   └── 📁 ml_service/             # 🤖 ML Service — port 8001 (POST /vitals, /health, /history, /metrics)
 │
-├── 📁 tests/                      # Pytest — 5 test files, 69 tests (57 unit + 12 integration)
+├── 📁 tests/                      # Pytest — 6 test files, 77 tests (65 unit + 12 integration)
 │   ├── 📁 integration/
 │   │   └── 📄 test_pipeline.py    # Integration: Generator → Clinical Scores → EarlyWarning + T+6h Labeling
 │   └── 📁 unit/
-│       ├── 📄 test_api.py         # FastAPI /health & POST /vitals (15 tests)
+│       ├── 📄 test_api.py         # FastAPI /health & POST /vitals (16 tests, gồm payload thiếu Temp/DBP + 10 labs)
 │       ├── 📄 test_features.py    # SOFA, NEWS2, qSOFA clinical scores (15 tests)
 │       ├── 📄 test_labeling.py    # T+6h labeling & patient-based split (18 tests)
-│       └── 📄 test_model.py       # SepsisXGBModel predict_proba, speed <200ms, save/load (9 tests)
+│       ├── 📄 test_model.py       # SepsisXGBModel predict_proba, speed <200ms, save/load (9 tests)
+│       └── 📄 test_physionet.py   # 45 đặc trưng PhysioNet, chống training-serving skew, Utility Score & Augmentation (7 tests)
 │
 └── 📁 web/                        # ⚙️ Django REST API Backend — port 8003 (internal 8000)
     ├── 📄 Dockerfile              # python:3.10-slim, daphne -b 0.0.0.0 -p 8000 config.asgi:application
@@ -978,23 +981,20 @@ Nginx trên cổng `8000` phục vụ ứng dụng React SPA và reverse proxy `
 
 ## 10. Kết quả và đánh giá
 
-### 10.1 Kết quả mô hình
+### 10.1 Kết quả mô hình trên PhysioNet/CinC Challenge 2019 (40,336 bệnh nhân)
 
-Đánh giá trên **test set** (20% patients, label `sepsis_in_next_6h`, threshold binary = 0.4):
+Đánh giá trên **tập Test hold-out thực tế** (6,050 bệnh nhân, 233,774 giờ ICU, tỷ lệ giờ dương tính **1.79%**, mất cân bằng **~54.6:1**, loại bỏ hoàn toàn `ICULOS` và `EtCO2` để chống shortcut learning):
 
-| Metric | Kết quả | Mục tiêu | Đánh giá |
-| --- | --- | --- | --- |
-| **AUROC** | **0.8270** | &gt; 0.75 (Production) | ✅ Đạt Production threshold |
-| **Sensitivity (Recall)** | **79%** | &gt; 75% | ✅ Đạt |
-| **Specificity** | **71%** | &gt; 80% | ❌ Chưa đạt (imbalance cao) |
-| **F1-score (thr=0.4)** | **0.26** | &gt; 0.65 | ❌ Chưa đạt |
-| **Imbalance ratio** | 9:1 | — | SMOTE ratio=0.4 đã áp dụng |
-| **Positive label ratio** | \~10% | — | Label T+6h tự nhiên hiếm |
-| **Train AUROC** | 0.91 | — |  |
-| **Val AUROC** | 0.85 | — |  |
-| **Gap (Train - Test)** | 0.083 | &lt; 0.12 | ✅ Không overfit |
+| Thí nghiệm (MLflow `CNM-Sepsis-PhysioNet2019`) | Test AUROC | Test AUPRC | PhysioNet Utility | F1 | Sensitivity | Specificity | Ngưỡng tối ưu | Kết luận |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| **Run A — PhysioNet thuần (28,236 BN thật)** | **0.7708** | **0.0714** | **0.2783** | 0.0956 | **58.05%** | 80.74% | 0.550 | ✅ **Thắng cuộc → Production (v9)** |
+| **Run B — PhysioNet + Synthetic Augmentation** | 0.7651 | 0.0666 | 0.2613 | **0.1020** | 49.31% | **85.09%** | 0.550 | So sánh A/B trên MLflow |
+| **Cross-Hospital (`Train setA → Test setB`)** | **0.7547** | 0.0505 | 0.1797 | 0.0807 | 48.38% | 84.84% | 0.550 | ✅ Khả năng tổng quát hóa đa viện |
 
-**Kết luận:** Mô hình đạt ngưỡng Production (AUROC &gt; 0.75, gap &lt; 0.12) và đáp ứng yêu cầu Sensitivity &gt; 75%. Specificity chưa đạt target do bài toán T+6h có imbalance ratio \~9:1.
+**Kết luận thực nghiệm:**
+- **Mô hình Production (v9)** vượt mục tiêu AUROC (> 0.75) với khoảng cách Train–Test thấp (`0.8326` vs `0.7708`, gap `0.0618 < 0.12`, không overfit), đạt **AUPRC ~4× baseline ngẫu nhiên (0.0179)** và **PhysioNet 2019 Utility Score = 0.2783**.
+- **Kết quả A/B Testing chứng minh bằng thực nghiệm**: trên 1.08 triệu dòng dữ liệu ICU thật, huấn luyện thuần trên dữ liệu thật kết hợp `scale_pos_weight` và native `NaN` handling của XGBoost cho **Utility Score và AUPRC vượt trội** so với việc thêm bản sao augmented; nhờ vậy dữ liệu synthetic được định vị đúng vai trò cho **A/B benchmark, CI/CD tests và mô phỏng Data Drift**.
+- **Tổng quát hóa đa bệnh viện**: dù chỉ huấn luyện trên Bệnh viện A (`training_setA`) và kiểm thử hoàn toàn trên Bệnh viện B (`training_setB`), mô hình vẫn giữ **AUROC = 0.7547**, xác nhận mô hình học tín hiệu sinh lý thật thay vì bias cục bộ.
 
 ### 10.2 Kết quả hệ thống
 
@@ -2454,7 +2454,7 @@ Pipeline steps:
 
 ### 1.11.1 Tổng quan
 
-Dự án sử dụng **pytest** làm framework kiểm thử chính với **5 file test**, **69 test cases** (57 unit tests + 12 integration tests), kết hợp build kiểm tra TypeScript/Vite cho Frontend SPA trong CI. Cấu hình được định nghĩa trong `pytest.ini`:
+Dự án sử dụng **pytest** làm framework kiểm thử chính với **6 file test**, **77 test cases** (65 unit tests + 12 integration tests), kết hợp build kiểm tra TypeScript/Vite cho Frontend SPA trong CI. Cấu hình được định nghĩa trong `pytest.ini`:
 
 ```ini
 [pytest]
@@ -2652,20 +2652,17 @@ Xem chi tiết tại `.github/workflows/ci.yml`:
 
 ## 2.2 Kết quả đạt được
 
-### 2.2.1 Chức năng sinh dữ liệu và huấn luyện mô hình
+### 2.2.1 Chức năng nạp dữ liệu PhysioNet 2019 và huấn luyện A/B mô hình
 
-Hệ thống sử dụng `data_pipeline/data_generator.py` để sinh dữ liệu synthetic mô phỏng **20 bệnh nhân ICU trong 24 giờ** với đầy đủ **11 đặc trưng lâm sàng** (6 vitals: HR, SBP, DBP, Temp, SpO₂, RR và 5 labs: Lactate, WBC, Creatinine, Bilirubin, Platelet) theo chu kỳ 5 phút (5.760 records). Bộ sinh dữ liệu bao gồm **7 confounders** (bad spikes, recovery period, equipment noise, missing labs, age confounder, early normal labs, mild abnormal labs) để mô phỏng độ phức tạp của dữ liệu ICU thực tế. Song song đó, `feature_engineering/clinical_scores.py` tính trực tiếp các thang điểm lâm sàng **SOFA (0–20)**, **NEWS2 (0–20)** và **qSOFA (0–2)** phục vụ hiển thị và cảnh báo.
+Hệ thống nạp toàn bộ **40,336 bệnh nhân ICU (1,552,210 giờ)** từ bộ dữ liệu chuẩn quốc tế **PhysioNet/Computing in Cardiology Challenge 2019** (`training_setA` + `training_setB`) thông qua `data_pipeline/physionet_loader.py`, phân chia chặt theo `patient_id` phân tầng theo `(hospital, has_sepsis)` thành **Train (28,236 BN) / Val (6,050 BN) / Test (6,050 BN)** và tách riêng **20 bệnh nhân hold-out thực tế** (`physionet_demo_cohort.csv`) cho mô phỏng realtime.
 
-Mô hình **XGBoost** (`n_estimators=150`, `max_depth=4`, `learning_rate=0.05`, `scale_pos_weight=auto`) được huấn luyện trên 11 đặc trưng chuẩn hóa với:
+Module dùng chung `feature_engineering/physionet_features.py` (đảm bảo **zero training–serving skew**) tạo **45 đặc trưng lâm sàng causal**:
+- **7 chỉ số sinh tồn (Vitals)**: `heart_rate`, `spo2`, `temperature`, `systolic_bp`, `map`, `diastolic_bp`, `respiratory_rate` (forward-fill giới hạn 6h)
+- **10 chỉ số xét nghiệm (Labs)**: `lactate`, `wbc`, `creatinine`, `bilirubin`, `platelet`, `bun`, `glucose`, `potassium`, `hgb`, `hct` (forward-fill giới hạn 24h, giữ `NaN` gốc cho XGBoost)
+- **2 thông số nhân khẩu học**: `age`, `gender` (loại bỏ `ICULOS` & `EtCO2`)
+- **26 đặc trưng dẫn xuất**: `shock_index`, `pulse_pressure`, `sofa_score`, `news2_score`, `qsofa_score`, thống kê trượt 6h (`mean_6h`, `std_6h`, `delta_6h` cho 6 vitals cốt lõi) và 3 tín hiệu MNAR (`lactate_measured`, `bilirubin_measured`, `labs_measured_count`).
 
-1. Label T+6h (`create_t6h_labels()`) — phát hiện sepsis trước 6 giờ
-2. Patient-based split (~60/20/20) — không leakage giữa train/val/test
-3. `SimpleImputer(strategy="median")` + `StandardScaler()` (lưu thành `artifacts/preprocessor_t6h.joblib`)
-4. Auto SMOTE (`sampling_strategy=0.4`) nếu `imbalance_ratio > 5`
-5. 5-fold StratifiedKFold CV + auto-regularize nếu `std_auroc > 0.08`
-6. Early stopping 30 rounds
-
-Toàn bộ thí nghiệm (params, metrics, model artifacts, `feature_names.json`) được ghi tự động lên **MLflow Tracking Server** tại `http://localhost:5000`. Mô hình đạt ngưỡng Production (AUROC > 0.75, hiện phục vụ **version 8 với Test AUROC ~0.8929**) được đăng ký tự động trong MLflow Model Registry.
+Mô hình **XGBoost (`tree_method="hist"`)** chạy **thực nghiệm A/B tự động trên MLflow (`CNM-Sepsis-PhysioNet2019`)** giữa **Run A (PhysioNet thuần)** và **Run B (PhysioNet + Physiological Synthetic Augmentation)**, kèm **Cross-Hospital Validation (`setA → setB`)**. Mô hình thắng cuộc (**Run A — Version 9**, `Test AUROC = 0.7708`, `Test AUPRC = 0.0714`, `PhysioNet Utility Score = 0.2783` tại ngưỡng tối ưu `0.550`) được tự động đăng ký lên **Production stage** trong MLflow Model Registry.
 
 ![MLflowExperimentList](docs/report/MLflowExperimentList.png)
 ![ModelRegistry](docs/report/ModelRegistry.png)

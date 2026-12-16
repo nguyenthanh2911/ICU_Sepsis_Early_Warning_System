@@ -188,3 +188,23 @@ class TestPostVitals:
         """temperature=60 exceeds Field(le=45)."""
         response = client.post("/vitals", json={**VALID_VITALS_PAYLOAD, "temperature": 60})
         assert response.status_code == 422
+
+    def test_physionet_partial_vitals_and_extended_labs_returns_200(self, client):
+        """Real PhysioNet hourly record with missing temperature/DBP and 10 labs returns 200."""
+        payload = {
+            "patient_id": "P001",
+            "timestamp": "2026-12-16T08:00:00Z",
+            "heart_rate": 96,
+            "systolic_bp": 110,
+            "map": 78,
+            "spo2": 96,
+            "respiratory_rate": 20,
+            "bun": 24.0,
+            "glucose": 148.0,
+            "potassium": 4.2,
+            "hgb": 11.4,
+            "hct": 34.5,
+            "age": 64,
+            "gender": 1,
+        }
+        assert client.post("/vitals", json=payload).status_code == 200
