@@ -320,13 +320,32 @@ async def get_health() -> HealthResponse:
     if _start_time is not None:
         uptime = max(0.0, time.time() - _start_time)
 
+    def _safe_float(val: Any, default: float = 0.0) -> float:
+        return float(val) if isinstance(val, (int, float)) else default
+
+    def _safe_int(val: Any, default: int = 0) -> int:
+        return int(val) if isinstance(val, (int, float)) else default
+
+    def _safe_str(val: Any, default: str = "") -> str:
+        return val if isinstance(val, str) else default
+
+    def _safe_dict(val: Any) -> Dict[str, Any]:
+        return val if isinstance(val, dict) else {}
+
     return HealthResponse(
         status="ok",
         model_version=str(predictor.model_version),
-        model_auroc=float(predictor.model_auroc),
-        model_auprc=float(getattr(predictor, "model_auprc", 0.0)),
-        model_utility=float(getattr(predictor, "model_utility", 0.0)),
-        optimal_threshold=float(getattr(predictor, "optimal_threshold", 0.55)),
-        dataset=str(getattr(predictor, "dataset", "PhysioNet/CinC Challenge 2019")),
+        model_type=_safe_str(getattr(predictor, "model_type", "xgboost"), "xgboost"),
+        winning_label=_safe_str(getattr(predictor, "winning_label", ""), ""),
+        feature_count=_safe_int(getattr(predictor, "feature_count", 105), 105),
+        model_auroc=_safe_float(predictor.model_auroc, 0.0),
+        model_auprc=_safe_float(getattr(predictor, "model_auprc", 0.0), 0.0),
+        model_utility=_safe_float(getattr(predictor, "model_utility", 0.0), 0.0),
+        optimal_threshold=_safe_float(getattr(predictor, "optimal_threshold", 0.55), 0.55),
+        ema_alpha=_safe_float(getattr(predictor, "ema_alpha", 1.0), 1.0),
+        dataset=_safe_str(getattr(predictor, "dataset", "PhysioNet/CinC Challenge 2019"), "PhysioNet/CinC Challenge 2019"),
+        ensemble_weights=_safe_dict(getattr(predictor, "ensemble_weights", {})),
+        model_benchmark=_safe_dict(getattr(predictor, "model_benchmark", {})),
+        cross_hospital=_safe_dict(getattr(predictor, "cross_hospital", {})),
         uptime_seconds=float(uptime),
     )

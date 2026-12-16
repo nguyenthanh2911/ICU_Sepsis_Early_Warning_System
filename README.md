@@ -2,7 +2,7 @@
 
 ![CI](https://github.com/nguyenthanh2911/ICU_Sepsis_Early_Warning_System/actions/workflows/ci.yml/badge.svg) ![Python](https://img.shields.io/badge/python-3.10-blue?logo=python) ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react) ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript) ![TailwindCSS](https://img.shields.io/badge/Tailwind-3.4-06B6D4?logo=tailwindcss) ![FastAPI](https://img.shields.io/badge/FastAPI-0.110-009688?logo=fastapi) ![Django](https://img.shields.io/badge/Django-5.0-092E20?logo=django) ![XGBoost](https://img.shields.io/badge/XGBoost-2.0-orange) ![MLflow](https://img.shields.io/badge/MLflow-2.11-blue?logo=mlflow) ![Docker](https://img.shields.io/badge/Docker--Compose-2496ED?logo=docker) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-4169E1?logo=postgresql) ![Prefect](https://img.shields.io/badge/Prefect-2.19-7B46E6) ![Prometheus](https://img.shields.io/badge/Prometheus-E6522C?logo=prometheus) ![Grafana](https://img.shields.io/badge/Grafana-F46800?logo=grafana)
 
-> **Hệ thống MLOps cảnh báo sớm Sepsis trong ICU** — Dự đoán nguy cơ nhiễm khuẩn huyết trước **6 giờ (T+6h)** bằng XGBoost, phục vụ real-time qua FastAPI, hiển thị trên **React SPA + Nginx reverse proxy** (REST API Django + WebSocket Alert Service), giám sát drift và tự động retrain.
+> **Hệ thống MLOps cảnh báo sớm Sepsis trong ICU** — Dự đoán nguy cơ nhiễm khuẩn huyết trước **6 giờ (T+6h)** với benchmark đa mô hình (**XGBoost / LightGBM / CatBoost / Weighted Ensemble**, **105 đặc trưng lâm sàng nhân quả**, **Production v10 LightGBM**: `Test Utility = 0.3771`, `Test AUROC = 0.8209`, `Test AUPRC = 0.0989`), phục vụ real-time qua FastAPI + TreeSHAP, hiển thị trên **React SPA + Nginx reverse proxy**, giám sát drift và tự động retrain.
 
 ---
 
@@ -36,7 +36,7 @@ Mục tiêu của đề tài là xây dựng hệ thống cảnh báo sớm dự
 
 Xây dựng hệ thống **MLOps hoàn chỉnh** theo 3 tầng:
 
-- **🧪 Data & Training (PhysioNet/CinC Challenge 2019)**: Nạp toàn bộ **40,336 bệnh nhân (1,552,210 giờ ICU)** từ `training_setA` + `training_setB` (`data_pipeline/physionet_loader.py`), chia tập phân tầng theo `(hospital, has_sepsis)` ở cấp `patient_id` (70/15/15); trích xuất **45 đặc trưng lâm sàng dùng chung giữa training và serving** (`feature_engineering/physionet_features.py`: 7 vitals + 10 labs + Age/Gender + forward-fill causal + rolling 6h + clinical scores + MNAR indicators, loại bỏ `ICULOS` & `EtCO2`); chạy **thực nghiệm A/B trên MLflow** (PhysioNet thuần vs PhysioNet + Synthetic Augmentation) kết hợp kiểm định chéo **Cross-Hospital (`setA → setB`)**, tối ưu ngưỡng theo **PhysioNet 2019 Utility Score** và tự động đăng ký model tốt nhất lên Production. Dữ liệu synthetic được chuẩn hóa theo schema PhysioNet phục vụ CI/Test, A/B Augmentation và mô phỏng Data Drift.
+- **🧪 Data & Training (PhysioNet/CinC Challenge 2019 — Multi-Model Benchmark)**: Nạp toàn bộ **40,336 bệnh nhân (1,552,210 giờ ICU)** từ `training_setA` + `training_setB` (`data_pipeline/physionet_loader.py`), chia tập phân tầng theo `(hospital, has_sepsis)` ở cấp `patient_id` (70/15/15); trích xuất **105 đặc trưng lâm sàng nhân quả dùng chung giữa training và serving** (`feature_engineering/physionet_features.py`: 7 vitals + 18 labs cân bằng giữa 2 bệnh viện + 5 demographics gồm `HospAdmTime`/`Unit1`/`Unit2`, rolling 6h & 24h, độ lệch so với nền cá nhân, ΔSOFA 24h, tỷ lệ SpO₂/FiO₂ & BUN/Creatinine, `hours_since_last_<lab>`, tần suất đo 6h/24h; loại bỏ `ICULOS`, `EtCO2`, `BaseExcess`, `HCO3`, `Chloride`); áp dụng **Utility-aligned sample weighting** + làm mượt xác suất **EMA theo thời gian**; huấn luyện & benchmark 4 mô hình trên cùng split (**XGBoost v2**, **LightGBM**, **CatBoost**, **Weighted Ensemble**) kèm kiểm định chéo **Cross-Hospital (`setA → setB`)** trên MLflow, tự động đăng ký model thắng cuộc (**LightGBM Production v10**, `Utility = 0.3771`, `AUROC = 0.8209`, `AUPRC = 0.0989`) lên Production. Dữ liệu synthetic được chuẩn hóa theo schema PhysioNet phục vụ CI/Test và mô phỏng Data Drift.
 - **🚀 Serving & Deployment**: **FastAPI ML Service** nhận `POST /vitals` → preprocess → dự đoán risk_score → giải thích **SHAP top-features**; đồng thời tính **SOFA/NEWS2** và **early-warning** (blend rule-based 30 phút gần nhất với risk_score T+6h). Kết quả được lưu vào PostgreSQL (`predictions`) và khi vượt ngưỡng sẽ gửi sang **Alert Service**; **React + TypeScript + Tailwind SPA** (phục vụ qua **Nginx** cổng `8000`, proxy `/api/` sang Django REST API và `/ws/` sang Alert Service) hiển thị dashboard ICU realtime, hỗ trợ Dark/Light mode, toast và âm thanh cảnh báo. Triển khai bằng **Docker Compose** (8 services).
 - **📊 Monitoring & Retraining**: Giám sát metrics bằng **Prometheus + Grafana**; phát hiện drift với **Evidently** (so sánh `vital_records` 24h gần nhất với reference parquet) và tự động retrain bằng **Prefect**, promote model khi chất lượng tốt hơn.
 
@@ -215,7 +215,7 @@ CNM/
 │
 ├── 📁 feature_engineering/        # Trích xuất đặc trưng dùng chung Training & Serving
 │   ├── 📄 clinical_scores.py      # calculate_sofa() (0–20), calculate_news2() (0–20), calculate_qsofa() (0–2)
-│   └── 📄 physionet_features.py   # 45 đặc trưng causal (7 vitals, 10 labs, Age/Gender, rolling 6h, MNAR indicators — không ICULOS/EtCO2)
+│   └── 📄 physionet_features.py   # 105 đặc trưng causal (7 vitals, 18 labs, HospAdmTime/Unit, rolling 6h/24h, ΔSOFA 24h, MNAR recency — không ICULOS/EtCO2)
 │
 ├── 📁 frontend/                   # 🎨 Frontend React SPA — port 8000 (Nginx)
 │   ├── 📄 Dockerfile              # Multi-stage: Node 22 build → Nginx 1.27 Alpine
@@ -237,14 +237,17 @@ CNM/
 │           ├── 📄 AlertsPage.tsx        # Quản lý cảnh báo, thống kê ngày, xác nhận kèm tên bác sĩ trực
 │           └── 📄 SystemPage.tsx        # Giám sát ML/Alert/WS/DB, Model v8 AUROC & liên kết MLOps
 │
-├── 📁 ml/                         # Machine Learning
+├── 📁 ml/                         # Machine Learning (Multi-Model Benchmark & Unified TreeSHAP)
 │   ├── 📄 early_warning.py        # EarlyWarningPredictor: blend 60% ML T+6h + 40% Rule-based 30 phút
-│   ├── 📄 evaluate.py             # evaluate_model(): AUROC, F1 (thr=0.4), Sensitivity, Specificity, ROC/CM
-│   ├── 📄 explain.py              # SepsisExplainer: SHAP TreeExplainer → top-5 features theo |shap_value|
-│   ├── 📄 mlflow_utils.py         # log_training_run(), register_model(), load_production_model_with_metadata()
-│   ├── 📄 train.py                # Training pipeline T+6h: split theo patient → Imputer+Scaler → SMOTE → CV → MLflow
+│   ├── 📄 evaluate.py             # PhysioNet Utility Score vectorized, Utility sample weighting, EMA & tối ưu trọng số Ensemble
+│   ├── 📄 explain.py              # SepsisExplainer: TreeSHAP thống nhất cho XGBoost, LightGBM, CatBoost & Weighted Ensemble
+│   ├── 📄 mlflow_utils.py         # MLflow PyFunc logging/loading đa mô hình + Model Registry Production
+│   ├── 📄 train.py                # Benchmark 4 mô hình (XGBoost v2, LightGBM, CatBoost, Weighted Ensemble) + Cross-Hospital A→B
 │   └── 📁 models/
-│       └── 📄 xgboost_model.py    # SepsisXGBModel: 150 est, max_depth=4, lr=0.05, early_stopping 30
+│       ├── 📄 xgboost_model.py    # SepsisXGBModel (tree_method="hist", Utility sample weighting)
+│       ├── 📄 lightgbm_model.py   # SepsisLGBMModel (leaf-wise GBDT — Production v10)
+│       ├── 📄 catboost_model.py   # SepsisCatBoostModel (oblivious trees — tổng quát hóa Cross-Hospital tốt)
+│       └── 📄 ensemble_model.py   # SepsisEnsembleModel + SepsisMLflowPyFunc wrapper
 │
 ├── 📁 monitoring/                 # Giám sát & tự động retrain
 │   ├── 📄 drift_detector.py       # DriftDetector: Evidently AI DataDriftPreset (drift_score > 0.7)
@@ -299,7 +302,7 @@ CNM/
 | **Backend API** | FastAPI + Uvicorn | 0.110 / 0.28 | ML Service (:8001) + Alert Service (:8002, CORS + WebSocket Hub) |
 |  | Django + Daphne | 5.0.3 / 4.1 | REST API Gateway & ORM truy vấn PostgreSQL (:8003, nội bộ :8000) |
 |  | Pydantic + httpx | 2.6.4 / 0.27 | Validation dữ liệu & giao tiếp HTTP giữa các microservices |
-| **Machine Learning** | XGBoost | 2.0.3 | Mô hình chính dự đoán T+6h (`early_stopping`, `scale_pos_weight`) |
+| **Machine Learning** | XGBoost / LightGBM / CatBoost | 2.0.3 / 4.3 / 1.2.5 | Benchmark 4 mô hình (3 GBDT + Weighted Ensemble), Utility sample weighting & EMA |
 |  | Scikit-learn | 1.4.1.post1 | Metrics (`roc_auc_score`, `average_precision_score`), `StratifiedKFold` |
 |  | SHAP + Joblib | 0.45 / 1.3.2 | TreeExplainer top-5 features & lưu/tải model joblib |
 |  | MLflow | 2.11.1 | Experiment Tracking + Model Registry (:5000) |
@@ -2617,9 +2620,9 @@ Xem chi tiết tại `.github/workflows/ci.yml`:
 
 | Công nghệ | Vai trò | File liên quan |
 | --- | --- | --- |
-| **XGBoost 2.0** | Mô hình chính: `predict_proba`, `early_stopping`, `scale_pos_weight` | `ml/models/xgboost_model.py` |
+| **XGBoost / LightGBM / CatBoost** | Benchmark 4 mô hình (XGBoost v2, LightGBM, CatBoost, Weighted Ensemble) với Utility sample weighting | `ml/models/*` |
 | **Scikit-learn 1.4** | Metrics (`AUROC`, `AUPRC`, `F1`), `StratifiedKFold` | `ml/evaluate.py`, `ml/train.py` |
-| **SHAP 0.45** | `TreeExplainer` giải thích top-5 trong 45 đặc trưng PhysioNet | `ml/explain.py` |
+| **SHAP 0.45** | `TreeExplainer` thống nhất cho XGB/LGBM/CatBoost & Weighted Ensemble (top-5 trong 105 đặc trưng) | `ml/explain.py` |
 | **Joblib 1.3** | Lưu/tải model cục bộ trong kiểm thử | `ml/models/xgboost_model.py` |
 | **MLflow 2.11** | Experiment tracking + Model Registry | `ml/mlflow_utils.py`, `docker-compose.yml` |
 
@@ -2648,17 +2651,28 @@ Xem chi tiết tại `.github/workflows/ci.yml`:
 
 ## 2.2 Kết quả đạt được
 
-### 2.2.1 Chức năng nạp dữ liệu PhysioNet 2019 và huấn luyện A/B mô hình
+### 2.2.1 Chức năng nạp dữ liệu PhysioNet 2019 và Benchmark Đa Mô hình (XGBoost / LightGBM / CatBoost / Ensemble)
 
 Hệ thống nạp toàn bộ **40,336 bệnh nhân ICU (1,552,210 giờ)** từ bộ dữ liệu chuẩn quốc tế **PhysioNet/Computing in Cardiology Challenge 2019** (`training_setA` + `training_setB`) thông qua `data_pipeline/physionet_loader.py`, phân chia chặt theo `patient_id` phân tầng theo `(hospital, has_sepsis)` thành **Train (28,236 BN) / Val (6,050 BN) / Test (6,050 BN)** và tách riêng **20 bệnh nhân hold-out thực tế** (`physionet_demo_cohort.csv`) cho mô phỏng realtime.
 
-Module dùng chung `feature_engineering/physionet_features.py` (đảm bảo **zero training–serving skew**) tạo **45 đặc trưng lâm sàng causal**:
+Module dùng chung `feature_engineering/physionet_features.py` (đảm bảo **zero training–serving skew**) tạo **105 đặc trưng lâm sàng nhân quả**:
 - **7 chỉ số sinh tồn (Vitals)**: `heart_rate`, `spo2`, `temperature`, `systolic_bp`, `map`, `diastolic_bp`, `respiratory_rate` (forward-fill giới hạn 6h)
-- **10 chỉ số xét nghiệm (Labs)**: `lactate`, `wbc`, `creatinine`, `bilirubin`, `platelet`, `bun`, `glucose`, `potassium`, `hgb`, `hct` (forward-fill giới hạn 24h, giữ `NaN` gốc cho XGBoost)
-- **2 thông số nhân khẩu học**: `age`, `gender` (loại bỏ `ICULOS` & `EtCO2`)
-- **26 đặc trưng dẫn xuất**: `shock_index`, `pulse_pressure`, `sofa_score`, `news2_score`, `qsofa_score`, thống kê trượt 6h (`mean_6h`, `std_6h`, `delta_6h` cho 6 vitals cốt lõi) và 3 tín hiệu MNAR (`lactate_measured`, `bilirubin_measured`, `labs_measured_count`).
+- **18 chỉ số xét nghiệm cân bằng giữa 2 bệnh viện (Labs)**: 10 core labs (`lactate`, `wbc`, `creatinine`, `bilirubin`, `platelet`, `bun`, `glucose`, `potassium`, `hgb`, `hct`) + 8 labs khí máu/điện giải/đông máu (`fio2`, `ph`, `paco2`, `calcium`, `magnesium`, `phosphate`, `ast`, `ptt`), forward-fill giới hạn 24h và giữ nguyên `NaN` gốc cho GBDT
+- **5 thông số nhân khẩu & nhập viện**: `age`, `gender`, `hosp_adm_time`, `unit1`, `unit2` (loại bỏ `ICULOS`, `EtCO2`, `BaseExcess`, `HCO3`, `Chloride` để tránh shortcut bệnh viện/truncation)
+- **75 đặc trưng dẫn xuất nhân quả**: 6 tỷ lệ lâm sàng (`shock_index`, `modified_shock_index`, `pulse_pressure`, `bun_creatinine_ratio`, `spo2_fio2_ratio`, `hr_temp_ratio`), điểm nặng & **ΔSOFA 24h** theo Sepsis-3 (`sofa_score`, `news2_score`, `qsofa_score`, `sofa_delta_6h`, `sofa_delta_24h`, `news2_delta_6h`), rolling đa khung **6h & 24h** + độ lệch so với nền cá nhân (`dev_baseline`) cho 6 vitals cốt lõi, 5 delta xét nghiệm (`creatinine/wbc/platelet/bun_delta_24h`, `lactate_delta_12h`), và 10 tín hiệu MNAR (`hours_since_last_<lab>`, `vital_obs_count_6h`, `lab_obs_count_24h`).
 
-Mô hình **XGBoost (`tree_method="hist"`)** chạy **thực nghiệm A/B tự động trên MLflow (`CNM-Sepsis-PhysioNet2019`)** giữa **Run A (PhysioNet thuần)** và **Run B (PhysioNet + Physiological Synthetic Augmentation)**, kèm **Cross-Hospital Validation (`setA → setB`)**. Mô hình thắng cuộc (**Run A — Version 9**, `Test AUROC = 0.7708`, `Test AUPRC = 0.0714`, `PhysioNet Utility Score = 0.2783` tại ngưỡng tối ưu `0.550`) được tự động đăng ký lên **Production stage** trong MLflow Model Registry.
+Áp dụng **Utility-aligned sample weighting** (nhấn mạnh cửa sổ cảnh báo sớm `[-6h, 0h]` với trọng số `10.0`, giảm phạt vùng tiền khởi phát `[-12h, -7h]` xuống `0.2`, hạ trọng số giai đoạn muộn `> +3h` xuống `0.5`) kết hợp **làm mượt xác suất EMA nhân quả**, kết quả benchmark trên cùng tập hold-out Test (**6,050 bệnh nhân, 233,774 giờ**) và kiểm định chéo **Cross-Hospital (`setA → setB`)** trên MLflow (`CNM-Sepsis-PhysioNet2019`):
+
+| Mô hình | Features | Test Utility | Test AUPRC | Test AUROC | Cross-Hosp A→B Utility (AUROC) | Thr / EMA α | Trạng thái |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| XGBoost v1 (Baseline v9) | 45 | 0.2783 | 0.0714 | 0.7708 | 0.1797 (0.7547) | 0.55 / 1.00 | Bản cũ |
+| **XGBoost v2** | 105 | 0.3767 | **0.0994** | 0.8223 | 0.2490 (0.7811) | 0.18 / 0.70 | Benchmark |
+| **LightGBM** | 105 | **0.3771** | 0.0989 | 0.8209 | 0.2315 (0.7782) | 0.17 / 0.50 | **Production v10** |
+| **CatBoost** | 105 | 0.3717 | 0.0961 | 0.8218 | 0.2641 (0.7863) | 0.19 / 0.50 | Benchmark |
+| **Weighted Ensemble (XGB+LGBM+Cat)** | 105 | 0.3754 | 0.0977 | **0.8225** | **0.2653 (0.7924)** | 0.18 / 0.35 | Benchmark |
+
+- **Bước nhảy tổng thể so với bản v9**: Test Utility tăng **+0.0988 (+35.5%)**, Test AUPRC tăng **+39.2%**, Test AUROC tăng **+0.0517**, và Cross-Hospital A→B Utility tăng **+0.0856 (+47.6%)**.
+- **LightGBM (Version 10)** đạt Test Utility cao nhất (`0.3771`) và được tự động đóng gói bằng **MLflow PyFunc** lên **Production stage** kèm giải thích **TreeSHAP** thời gian thực. **Weighted Ensemble** đạt đỉnh về Test AUROC (`0.8225`) và khả năng tổng quát hóa xuyên bệnh viện (`A→B Utility = 0.2653`, `AUROC = 0.7924`).
 
 ![MLflowExperimentList](docs/report/MLflowExperimentList.png)
 ![ModelRegistry](docs/report/ModelRegistry.png)
@@ -2672,9 +2686,9 @@ FastAPI ML Service tại `http://localhost:8001` nhận vitals qua `POST /vitals
 | --- | --- | --- | --- |
 | 1 | Validate Pydantic (range checks) | ~1ms | `services/ml_service/schemas.py` |
 | 2 | Clinical scores SOFA + NEWS2 | ~2ms | `feature_engineering/clinical_scores.py` |
-| 3 | Feature Engineering 45 biến causal (buffer 24h) | ~3ms | `feature_engineering/physionet_features.py` |
-| 4 | XGBoost `predict_proba` | ~35ms | `ml/models/xgboost_model.py` |
-| 5 | SHAP `TreeExplainer` top-5 | ~50ms | `ml/explain.py` |
+| 3 | Feature Engineering 105 biến causal (buffer 48h) | ~4ms | `feature_engineering/physionet_features.py` |
+| 4 | GBDT / Ensemble `predict_proba` + làm mượt EMA | ~25ms | `ml/models/*`, `services/ml_service/predictor.py` |
+| 5 | Unified `TreeExplainer` SHAP top-5 | ~40ms | `ml/explain.py` |
 | 6 | `EarlyWarningPredictor` (60% ML + 40% Rule-based 30p) | ~2ms | `ml/early_warning.py` |
 | 7 | Lưu PostgreSQL `predictions` (26 cột) | ~3ms | `services/ml_service/main.py` |
 | 8 | Gọi Alert Service nếu `risk >= 0.7` hoặc `early_warning == HIGH` | — | `services/ml_service/main.py` |

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -31,9 +31,22 @@ class VitalRequest(BaseModel):
     hgb: Optional[float] = None
     hct: Optional[float] = None
 
-    # Demographics
+    # 8 additional balanced PhysioNet labs (optional)
+    fio2: Optional[float] = None
+    ph: Optional[float] = None
+    paco2: Optional[float] = None
+    calcium: Optional[float] = None
+    magnesium: Optional[float] = None
+    phosphate: Optional[float] = None
+    ast: Optional[float] = None
+    ptt: Optional[float] = None
+
+    # Demographics & admission context
     age: Optional[float] = Field(default=None, ge=0, le=120)
     gender: Optional[float] = Field(default=None, ge=0, le=1)
+    hosp_adm_time: Optional[float] = None
+    unit1: Optional[float] = None
+    unit2: Optional[float] = None
 
 
 class FeatureExplanation(BaseModel):
@@ -69,9 +82,16 @@ class HealthResponse(BaseModel):
 
     status: str
     model_version: str
+    model_type: str = "xgboost"
+    winning_label: str = ""
+    feature_count: int = 105
     model_auroc: float
     model_auprc: float = 0.0
     model_utility: float = 0.0
     optimal_threshold: float = 0.55
+    ema_alpha: float = 1.0
     dataset: str = "PhysioNet/CinC Challenge 2019"
+    ensemble_weights: Dict[str, float] = Field(default_factory=dict)
+    model_benchmark: Dict[str, Any] = Field(default_factory=dict)
+    cross_hospital: Dict[str, Any] = Field(default_factory=dict)
     uptime_seconds: float

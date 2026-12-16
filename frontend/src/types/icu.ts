@@ -145,15 +145,43 @@ export interface AlertsListResponse {
   alerts: AlertItem[]
 }
 
+export interface ModelBenchmarkEntry {
+  label: string
+  model_type: string
+  run_id?: string
+  feature_count: number
+  test_auroc: number
+  test_auprc: number
+  test_utility: number
+  test_f1?: number
+  test_sensitivity?: number
+  test_specificity?: number
+  optimal_threshold: number
+  ema_alpha?: number
+  train_seconds?: number
+  is_winner?: boolean
+  weights?: Record<string, number>
+  cross_hospital_auroc?: number
+  cross_hospital_auprc?: number
+  cross_hospital_utility?: number
+}
+
 export interface SystemHealthResponse {
   ml_service: {
     status: string
     model_version?: string
+    model_type?: string
+    winning_label?: string
+    feature_count?: number
     model_auroc?: number
     model_auprc?: number
     model_utility?: number
     optimal_threshold?: number
+    ema_alpha?: number
     dataset?: string
+    ensemble_weights?: Record<string, number>
+    model_benchmark?: Record<string, ModelBenchmarkEntry>
+    cross_hospital?: Record<string, number>
     uptime_seconds?: number
   }
   alert_service: {

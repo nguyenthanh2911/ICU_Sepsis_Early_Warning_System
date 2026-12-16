@@ -30,7 +30,8 @@ NUMERIC_FIELDS = [
     "temperature", "spo2", "respiratory_rate",
     "lactate", "wbc", "creatinine", "bilirubin", "platelet",
     "bun", "glucose", "potassium", "hgb", "hct",
-    "age", "gender",
+    "fio2", "ph", "paco2", "calcium", "magnesium", "phosphate", "ast", "ptt",
+    "age", "gender", "hosp_adm_time", "unit1", "unit2",
 ]
 
 

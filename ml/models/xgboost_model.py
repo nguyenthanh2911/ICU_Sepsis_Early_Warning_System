@@ -3,23 +3,24 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
 
-import numpy as np
 import joblib
+import numpy as np
 from sklearn.metrics import f1_score, roc_auc_score
 from sklearn.model_selection import StratifiedKFold
 from xgboost import XGBClassifier
 
 
 DEFAULT_PARAMS: Dict[str, Any] = {
-    "n_estimators":     300,
-    "max_depth":        5,
-    "learning_rate":    0.05,
-    "subsample":        0.75,
-    "colsample_bytree": 0.75,
-    "min_child_weight": 30,
-    "gamma":            1.5,
-    "reg_alpha":        1.0,
-    "reg_lambda":       3.0,
+    "n_estimators":     1200,
+    "max_depth":        6,
+    "learning_rate":    0.03,
+    "subsample":        0.8,
+    "colsample_bytree": 0.7,
+    "colsample_bylevel": 0.8,
+    "min_child_weight": 50,
+    "gamma":            1.0,
+    "reg_alpha":        2.0,
+    "reg_lambda":       5.0,
     "max_delta_step":   1,
     "tree_method":      "hist",
     "n_jobs":           -1,
@@ -41,27 +42,42 @@ class SepsisXGBModel:
             merged.update(self.params)
             self.params = merged
 
-    def fit(self, X_train, y_train, X_val, y_val) -> "SepsisXGBModel":
+    def fit(
+        self,
+        X_train,
+        y_train,
+        X_val,
+        y_val,
+        sample_weight: Optional[np.ndarray] = None,
+        val_sample_weight: Optional[np.ndarray] = None,
+    ) -> "SepsisXGBModel":
         y_train_arr = np.asarray(y_train)
-        neg = int((y_train_arr == 0).sum())
-        pos = int((y_train_arr == 1).sum())
-        scale_pos_weight = float(neg / max(pos, 1))
-
         params = dict(self.params or {})
-        params["scale_pos_weight"] = scale_pos_weight
 
-        fit_kwargs = {
+        # Only auto-compute raw scale_pos_weight if caller didn't pass custom sample_weight or explicit scale_pos_weight
+        if sample_weight is None and "scale_pos_weight" not in params:
+            neg = int((y_train_arr == 0).sum())
+            pos = int((y_train_arr == 1).sum())
+            params["scale_pos_weight"] = float(neg / max(pos, 1))
+        elif sample_weight is not None and "scale_pos_weight" not in params:
+            params["scale_pos_weight"] = 1.0
+
+        early_stopping = int(params.pop("early_stopping_rounds", 50))
+        fit_kwargs: Dict[str, Any] = {
             "eval_set": [(X_val, y_val)],
             "verbose": False,
         }
+        if sample_weight is not None:
+            fit_kwargs["sample_weight"] = sample_weight
+        if val_sample_weight is not None:
+            fit_kwargs["sample_weight_eval_set"] = [val_sample_weight]
 
-        self.model = XGBClassifier(early_stopping_rounds=30, **params)
+        self.model = XGBClassifier(early_stopping_rounds=early_stopping, **params)
         self.model.fit(X_train, y_train, **fit_kwargs)
 
-        # Diagnostics: best_iteration + train/val AUC gap
         best_it = getattr(self.model, "best_iteration", None)
         try:
-            train_auc = float(roc_auc_score(np.asarray(y_train).astype(int), self.model.predict_proba(X_train)[:, 1]))
+            train_auc = float(roc_auc_score(y_train_arr.astype(int), self.model.predict_proba(X_train)[:, 1]))
         except Exception:
             train_auc = float("nan")
         try:
@@ -69,9 +85,7 @@ class SepsisXGBModel:
         except Exception:
             val_auc = float("nan")
 
-        print(f"best_iteration: {best_it}")
-        print(f"train_AUC: {train_auc:.4f}")
-        print(f"val_AUC: {val_auc:.4f}")
+        print(f"[XGBoost] best_iteration: {best_it} | train_AUC: {train_auc:.4f} | val_AUC: {val_auc:.4f}")
         if np.isfinite(train_auc) and np.isfinite(val_auc) and (train_auc - val_auc) > 0.15:
             print("POSSIBLE OVERFIT DETECTED")
 
@@ -100,7 +114,6 @@ class SepsisXGBModel:
             try:
                 aucs.append(float(roc_auc_score(y_va, y_proba)))
             except Exception:
-                # If fold has single class (rare), skip AUC
                 continue
             f1s.append(float(f1_score(y_va, y_pred)))
 
@@ -122,8 +135,7 @@ class SepsisXGBModel:
     def predict_proba(self, X) -> np.ndarray:
         if self.model is None:
             raise ValueError("Model is not trained/loaded.")
-        proba = self.model.predict_proba(X)
-        return np.asarray(proba)
+        return np.asarray(self.model.predict_proba(X))
 
     def predict(self, X, threshold: float = 0.4) -> np.ndarray:
         proba = self.predict_proba(X)
@@ -143,5 +155,3 @@ class SepsisXGBModel:
         else:
             obj.model = payload
         return obj
-
-

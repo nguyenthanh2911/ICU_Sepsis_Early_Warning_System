@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   Activity,
+  Award,
   CheckCircle2,
   Cpu,
   Database,
   ExternalLink,
+  Layers,
   RefreshCw,
   Server,
   Wifi,
@@ -12,7 +14,7 @@ import {
 } from 'lucide-react'
 import { api } from '../api/client'
 import { useAlerts } from '../context/AlertContext'
-import type { SystemHealthResponse } from '../types/icu'
+import type { ModelBenchmarkEntry, SystemHealthResponse } from '../types/icu'
 
 function formatUptime(sec: number | undefined) {
   if (!sec || sec <= 0) return '—'
@@ -22,6 +24,14 @@ function formatUptime(sec: number | undefined) {
   if (h > 0) return `${h}g ${m}p ${s}s`
   if (m > 0) return `${m}p ${s}s`
   return `${s}s`
+}
+
+const BENCHMARK_ORDER = ['baseline_v9', 'xgboost', 'lightgbm', 'catboost', 'ensemble'] as const
+
+const ENSEMBLE_LABELS: Record<string, { name: string; color: string }> = {
+  xgboost: { name: 'XGBoost', color: 'bg-cyan-500' },
+  lightgbm: { name: 'LightGBM', color: 'bg-emerald-500' },
+  catboost: { name: 'CatBoost', color: 'bg-purple-500' },
 }
 
 export function SystemPage() {
@@ -45,14 +55,28 @@ export function SystemPage() {
   }, [loadHealth])
 
   const host = window.location.hostname
-  const mlOk = health?.ml_service.status === 'ok'
+  const ml = health?.ml_service
+  const mlOk = ml?.status === 'ok'
   const alertOk = health?.alert_service.status === 'ok'
   const dbOk = health?.database.status === 'ok'
-  const auroc = health?.ml_service.model_auroc ?? 0
-  const auprc = health?.ml_service.model_auprc ?? 0
-  const utility = health?.ml_service.model_utility ?? 0
-  const optThr = health?.ml_service.optimal_threshold ?? 0.55
-  const datasetName = health?.ml_service.dataset ?? 'PhysioNet/CinC Challenge 2019'
+  const auroc = ml?.model_auroc ?? 0
+  const auprc = ml?.model_auprc ?? 0
+  const utility = ml?.model_utility ?? 0
+  const optThr = ml?.optimal_threshold ?? 0.55
+  const emaAlpha = ml?.ema_alpha ?? 1.0
+  const featureCount = ml?.feature_count ?? 105
+  const datasetName = ml?.dataset ?? 'PhysioNet/CinC Challenge 2019'
+  const winningLabel = ml?.winning_label || ml?.model_type || 'XGBoost'
+  const ensembleWeights = ml?.ensemble_weights ?? {}
+  const benchmarkMap = ml?.model_benchmark ?? {}
+
+  const benchmarkRows: Array<{ key: string; entry: ModelBenchmarkEntry }> = BENCHMARK_ORDER
+    .filter((k) => Boolean(benchmarkMap[k]))
+    .map((k) => ({ key: k, entry: benchmarkMap[k] }))
+
+  const baselineUtil = benchmarkMap.baseline_v9?.test_utility
+  const utilGain =
+    baselineUtil !== undefined && utility > 0 ? utility - baselineUtil : null
 
   const services = [
     {
@@ -60,7 +84,7 @@ export function SystemPage() {
       port: ':8001',
       ok: mlOk,
       detail: mlOk
-        ? `Model v${health?.ml_service.model_version ?? '?'} · Uptime ${formatUptime(health?.ml_service.uptime_seconds)}`
+        ? `Model v${ml?.model_version ?? '?'} · ${featureCount} features · Uptime ${formatUptime(ml?.uptime_seconds)}`
         : 'Không thể kết nối',
       Icon: Cpu,
     },
@@ -90,11 +114,13 @@ export function SystemPage() {
   ]
 
   const mlopsLinks = [
-    { name: 'MLflow Registry', desc: 'Quản lý thí nghiệm & phiên bản mô hình', url: `http://${host}:5000` },
+    { name: 'MLflow Registry', desc: 'Quản lý thí nghiệm & so sánh đa mô hình', url: `http://${host}:5000` },
     { name: 'Grafana Dashboard', desc: 'Giám sát latency, throughput & active alerts', url: `http://${host}:3000` },
     { name: 'Prometheus Metrics', desc: 'Truy vấn metrics thời gian thực', url: `http://${host}:9090` },
     { name: 'ML Service API Docs', desc: 'Swagger UI FastAPI (:8001/docs)', url: `http://${host}:8001/docs` },
   ]
+
+  const hasEnsembleWeights = Object.keys(ensembleWeights).length > 0
 
   return (
     <div className="space-y-6">
@@ -105,7 +131,7 @@ export function SystemPage() {
             <span>Tổng quan Hệ thống MLOps</span>
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Trạng thái các microservices, chất lượng mô hình Production và công cụ giám sát
+            Trạng thái microservices, benchmark đa mô hình PhysioNet 2019 và giám sát Production
           </p>
         </div>
 
@@ -151,17 +177,36 @@ export function SystemPage() {
         ))}
       </div>
 
-      {/* Model & Database Overview */}
+      {/* Model & MLOps Overview */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 shadow-sm">
-          <div className="flex items-center justify-between">
-            <h2 className="font-semibold text-base">Mô hình Production đang phục vụ</h2>
-            <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-cyan-500/10 text-cyan-500">
-              v{health?.ml_service.model_version ?? '—'}
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="font-semibold text-base flex items-center gap-2">
+                <Award className="w-4 h-4 text-amber-400" />
+                <span>Mô hình Production đang phục vụ</span>
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {winningLabel} · {featureCount} đặc trưng lâm sàng nhân quả
+              </p>
+            </div>
+            <span className="font-mono text-xs font-bold px-2.5 py-1 rounded-lg bg-cyan-500/10 text-cyan-500 shrink-0">
+              v{ml?.model_version ?? '—'}
             </span>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+            <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3 border border-slate-200/60 dark:border-slate-800">
+              <div className="text-[11px] text-slate-400">Utility Score</div>
+              <div className="font-mono text-lg font-bold text-purple-400 mt-0.5">
+                {utility > 0 ? utility.toFixed(4) : '—'}
+              </div>
+              {utilGain !== null && utilGain > 0 && (
+                <div className="text-[10px] font-semibold text-emerald-500 mt-0.5">
+                  +{utilGain.toFixed(4)} vs v9
+                </div>
+              )}
+            </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3 border border-slate-200/60 dark:border-slate-800">
               <div className="text-[11px] text-slate-400">Test AUROC</div>
               <div className="font-mono text-lg font-bold text-emerald-500 mt-0.5">
@@ -175,15 +220,9 @@ export function SystemPage() {
               </div>
             </div>
             <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3 border border-slate-200/60 dark:border-slate-800">
-              <div className="text-[11px] text-slate-400">Utility Score</div>
-              <div className="font-mono text-lg font-bold text-purple-400 mt-0.5">
-                {utility > 0 ? utility.toFixed(4) : '—'}
-              </div>
-            </div>
-            <div className="rounded-xl bg-slate-50 dark:bg-slate-950 p-3 border border-slate-200/60 dark:border-slate-800">
-              <div className="text-[11px] text-slate-400">Ngưỡng tối ưu</div>
+              <div className="text-[11px] text-slate-400">Ngưỡng / EMA α</div>
               <div className="font-mono text-lg font-bold text-amber-400 mt-0.5">
-                {optThr.toFixed(2)}
+                {optThr.toFixed(2)}<span className="text-xs text-slate-400">/{emaAlpha.toFixed(2)}</span>
               </div>
             </div>
           </div>
@@ -192,6 +231,45 @@ export function SystemPage() {
             <span className="text-slate-400">Dữ liệu huấn luyện:</span>
             <span className="font-semibold text-slate-700 dark:text-slate-200">{datasetName}</span>
           </div>
+
+          {hasEnsembleWeights && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                <span className="font-medium flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-cyan-500" />
+                  Tổ hợp Weighted Ensemble tối ưu (Val Utility)
+                </span>
+                <span className="font-mono text-[11px]">Cross-Hosp A→B tốt nhất</span>
+              </div>
+              <div className="h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden flex">
+                {Object.entries(ensembleWeights).map(([k, w]) => {
+                  const meta = ENSEMBLE_LABELS[k] ?? { name: k, color: 'bg-slate-500' }
+                  return (
+                    <div
+                      key={k}
+                      className={`${meta.color} h-full transition-all`}
+                      style={{ width: `${Math.round(w * 100)}%` }}
+                      title={`${meta.name}: ${(w * 100).toFixed(0)}%`}
+                    />
+                  )
+                })}
+              </div>
+              <div className="flex flex-wrap gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                {Object.entries(ensembleWeights).map(([k, w]) => {
+                  const meta = ENSEMBLE_LABELS[k] ?? { name: k, color: 'bg-slate-500' }
+                  return (
+                    <span key={k} className="inline-flex items-center gap-1.5">
+                      <span className={`w-2 h-2 rounded-full ${meta.color}`} />
+                      <span>{meta.name}:</span>
+                      <span className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                        {(w * 100).toFixed(0)}%
+                      </span>
+                    </span>
+                  )
+                })}
+              </div>
+            </div>
+          )}
 
           <div>
             <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400 mb-1.5">
@@ -231,6 +309,100 @@ export function SystemPage() {
           </div>
         </div>
       </div>
+
+      {/* Multi-Model Benchmark Comparison Table */}
+      {benchmarkRows.length > 0 && (
+        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-semibold text-base">
+                So sánh Benchmark Đa Mô hình (PhysioNet 2019 Hold-out Test)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Đánh giá công bằng trên cùng tập chia theo bệnh nhân (không dùng ICULOS/EtCO2) · Tiêu chí chính: PhysioNet Utility Score
+              </p>
+            </div>
+            <span className="text-xs font-mono px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+              MLflow Experiment: CNM-Sepsis-PhysioNet2019
+            </span>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm text-left border-collapse">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                  <th className="py-2.5 pr-4 font-semibold">Mô hình</th>
+                  <th className="py-2.5 px-3 text-right font-semibold">Features</th>
+                  <th className="py-2.5 px-3 text-right font-semibold">Test Utility</th>
+                  <th className="py-2.5 px-3 text-right font-semibold">Test AUPRC</th>
+                  <th className="py-2.5 px-3 text-right font-semibold">Test AUROC</th>
+                  <th className="py-2.5 px-3 text-right font-semibold">Cross-Hosp A→B</th>
+                  <th className="py-2.5 pl-3 text-right font-semibold">Thr / EMA</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {benchmarkRows.map(({ key, entry }) => {
+                  const isWin = Boolean(entry.is_winner)
+                  const isBaseline = key === 'baseline_v9'
+                  return (
+                    <tr
+                      key={key}
+                      className={
+                        isWin
+                          ? 'bg-emerald-500/5 dark:bg-emerald-500/10'
+                          : isBaseline
+                          ? 'text-slate-500 dark:text-slate-400'
+                          : ''
+                      }
+                    >
+                      <td className="py-3 pr-4 font-medium">
+                        <div className="flex items-center gap-2">
+                          <span>{entry.label}</span>
+                          {isWin && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500">
+                              <Award className="w-3 h-3" /> Production
+                            </span>
+                          )}
+                          {isBaseline && (
+                            <span className="text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full bg-slate-200/70 dark:bg-slate-800 text-slate-500">
+                              Cũ
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono text-xs">{entry.feature_count}</td>
+                      <td className="py-3 px-3 text-right font-mono font-bold text-purple-400">
+                        {entry.test_utility.toFixed(4)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono font-semibold text-cyan-500">
+                        {entry.test_auprc.toFixed(4)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono font-semibold text-emerald-500">
+                        {entry.test_auroc.toFixed(4)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono text-xs">
+                        {entry.cross_hospital_utility !== undefined ? (
+                          <span>
+                            {entry.cross_hospital_utility.toFixed(4)}
+                            <span className="text-slate-400 ml-1">
+                              ({entry.cross_hospital_auroc?.toFixed(3)})
+                            </span>
+                          </span>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className="py-3 pl-3 text-right font-mono text-xs text-slate-500 dark:text-slate-400">
+                        {entry.optimal_threshold.toFixed(2)} / {(entry.ema_alpha ?? 1.0).toFixed(2)}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
