@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import Body, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from prometheus_client import Gauge, generate_latest
 from starlette.responses import Response
 from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, create_engine, func, inspect, text
@@ -57,6 +58,13 @@ engine = create_engine(_build_db_url(), pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autocommit=False, autoflush=False)
 
 app = FastAPI(title="CNM Alert Service")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 manager = ConnectionManager()
 
 active_alerts_gauge = Gauge("active_alerts", "Number of active (unacknowledged) alerts")
@@ -218,6 +226,40 @@ async def list_alerts(
         db.close()
 
 
+@app.get("/alerts/stats", response_model=AlertStats)
+async def alert_stats() -> AlertStats:
+    today = datetime.now(timezone.utc).date()
+    start = datetime(today.year, today.month, today.day, tzinfo=timezone.utc)
+
+    db: Session = SessionLocal()
+    try:
+        base_q = db.query(AlertORM).filter(AlertORM.created_at >= start)
+
+        total_today = int(base_q.count())
+        critical_today = int(base_q.filter(AlertORM.risk_level == "CRITICAL").count())
+        warning_today = int(base_q.filter(AlertORM.risk_level == "WARNING").count())
+
+        acked = base_q.filter(AlertORM.acknowledged.is_(True), AlertORM.ack_at.isnot(None)).all()
+        if not acked:
+            avg_minutes = 0.0
+        else:
+            deltas = [
+                (r.ack_at - r.created_at).total_seconds() / 60.0
+                for r in acked
+                if r.ack_at is not None and r.created_at is not None
+            ]
+            avg_minutes = float(sum(deltas) / max(len(deltas), 1)) if deltas else 0.0
+
+        return AlertStats(
+            total_today=total_today,
+            critical_today=critical_today,
+            warning_today=warning_today,
+            avg_response_time_minutes=avg_minutes,
+        )
+    finally:
+        db.close()
+
+
 @app.get("/alerts/{alert_id}", response_model=AlertResponse)
 async def get_alert(alert_id: str) -> AlertResponse:
     db: Session = SessionLocal()
@@ -254,40 +296,6 @@ async def acknowledge_alert(alert_id: str, body: Dict[str, str] = Body(...)) -> 
         db.close()
 
 
-@app.get("/alerts/stats", response_model=AlertStats)
-async def alert_stats() -> AlertStats:
-    today = datetime.now(timezone.utc).date()
-    start = datetime(today.year, today.month, today.day, tzinfo=timezone.utc)
-
-    db: Session = SessionLocal()
-    try:
-        base_q = db.query(AlertORM).filter(AlertORM.created_at >= start)
-
-        total_today = int(base_q.count())
-        critical_today = int(base_q.filter(AlertORM.risk_level == "CRITICAL").count())
-        warning_today = int(base_q.filter(AlertORM.risk_level == "WARNING").count())
-
-        acked = base_q.filter(AlertORM.acknowledged.is_(True), AlertORM.ack_at.isnot(None)).all()
-        if not acked:
-            avg_minutes = 0.0
-        else:
-            deltas = [
-                (r.ack_at - r.created_at).total_seconds() / 60.0
-                for r in acked
-                if r.ack_at is not None and r.created_at is not None
-            ]
-            avg_minutes = float(sum(deltas) / max(len(deltas), 1)) if deltas else 0.0
-
-        return AlertStats(
-            total_today=total_today,
-            critical_today=critical_today,
-            warning_today=warning_today,
-            avg_response_time_minutes=avg_minutes,
-        )
-    finally:
-        db.close()
-
-
 @app.websocket("/ws/all")
 async def ws_all(websocket: WebSocket):
     await manager.connect(websocket, patient_id="all")
@@ -307,10 +315,6 @@ async def ws_patient(websocket: WebSocket, patient_id: str):
         while True:
             msg = await websocket.receive_text()
             if msg.lower() == "ping":
-                await websocket.send_text("pong")
-    except WebSocketDisconnect:
-        manager.disconnect(websocket, patient_id=patient_id)
-        if msg.lower() == "ping":
                 await websocket.send_text("pong")
     except WebSocketDisconnect:
         manager.disconnect(websocket, patient_id=patient_id)

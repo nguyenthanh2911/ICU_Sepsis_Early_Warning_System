@@ -114,7 +114,7 @@ services:
       - POSTGRES_USER=${POSTGRES_USER}
       - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
       - ML_SERVICE_URL=http://ml_service:8001
-      - ALERT_SERVICE_URL=http://alert_service:8002/alerts
+      - ALERT_SERVICE_URL=http://alert_service:8002
       - SECRET_KEY=${SECRET_KEY}
       - DEBUG=1
     volumes:
