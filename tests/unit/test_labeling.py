@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-import pytest
 
 from data_pipeline.labeling import (
     LABEL_COL_T6H,

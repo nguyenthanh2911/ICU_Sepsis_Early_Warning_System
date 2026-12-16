@@ -98,7 +98,7 @@ def _ensure_columns(table: str, columns: Dict[str, str]) -> None:
 
     `create_all()` will not add columns to an existing table. If users reuse a
     persisted Postgres volume created with an older schema, inserts can fail
-    (while Prometheus metrics still increase), making the Django dashboard look
+    (while Prometheus metrics still increase), making the dashboard look
     empty. This helper makes upgrades idempotent using `ADD COLUMN IF NOT EXISTS`.
     """
     try:

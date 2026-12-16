@@ -49,13 +49,13 @@ Xây dựng hệ thống **MLOps hoàn chỉnh** theo 3 tầng:
 | **Specificity** | &gt; 85% | Tính từ confusion matrix trong `ml/evaluate.py` |
 | **F1 Score** | &gt; 0.65 | Theo dõi trong MLflow metrics (thr=0.4) |
 | **Inference latency** | &lt; 200ms / single row | Metrics Prometheus `inference_seconds` (ML service middleware) |
-| **Cảnh báo (end-to-end)** | &lt; 5 phút | `POST /vitals` → Alert Service → WebSocket Django (mục tiêu vận hành) |
+| **Cảnh báo (end-to-end)** | &lt; 5 phút | `POST /vitals` → Alert Service → WebSocket React SPA (mục tiêu vận hành) |
 | **ML alert lead time** | \~6 giờ | Bài toán T+6h với label `sepsis_in_next_6h` |
 | **Early warning window** | \~30 phút history | Rule-based dùng 6 mẫu gần nhất (\~30 phút), blend với `risk_score_t6h`; ngưỡng level: `HIGH>=0.50`, `MEDIUM>=0.25` |
 | **Data drift threshold** | Drift score &gt; 0.7 | `monitoring/drift_detector.py` đặt `is_drift = drift_score > 0.7` |
 | **Model promotion gap** | New AUROC &gt; Prod + 0.01 | `monitoring/retrain_flow.py` promote nếu tốt hơn Production +0.01 (hoặc chưa có Production) |
 | **CV variance** | std_auroc ≤ 0.05 | `ml/models/xgboost_model.py` cảnh báo khi `std_auroc>0.05`; `ml/train.py` tự “tighten” khi `std_auroc>0.08` |
-| **Label imbalance ratio** | Thường cao (neg:pos) | Auto bật SMOTE khi `imbalance_ratio>5` (hoặc `--augment`), `sampling_strategy=0.4` |
+| **Label imbalance ratio** | ~54.6:1 (1.8% pos) | Xử lý bằng Utility-aligned sample weighting (`[0.2, 10.0]`) + native `NaN` handling trên GBDT |
 
 ---
 
@@ -86,15 +86,13 @@ Xây dựng hệ thống **MLOps hoàn chỉnh** theo 3 tầng:
 ║                           + Creatinine + Systolic BP            ║
 ║     - calculate_news2() → RR + SpO2 + Temp + Systolic BP + HR   ║
 ║                                                                  ║
-║  3️⃣ Preprocess (sklearn Pipeline)                                ║
-║     - SimpleImputer(strategy='median') → điền giá trị thiếu      ║
-║     - StandardScaler → chuẩn hoá 11 features                     ║
-║     - Fallback: fit-on-fly nếu pipeline chưa được fit            ║
+║  3️⃣ Feature Engineering nhân quả (105 features, buffer 48h)     ║
+║     - Causal forward-fill (vitals 6h, labs 24h), giữ NaN gốc     ║
+║     - Rolling 6h/24h, ΔSOFA 24h, hours_since_last_<lab>          ║
 ║                                                                  ║
-║  4️⃣ XGBoost predict_proba → risk_score ∈ [0, 1]                 ║
-║     - risk < 0.3  → "LOW"                                       ║
-║     - 0.3 – 0.7  → "WARNING"                                    ║
-║     - ≥ 0.7      → "CRITICAL" + alert_triggered = true          ║
+║  4️⃣ GBDT / Ensemble predict_proba + làm mượt EMA → risk ∈ [0,1] ║
+║     - Hiệu chỉnh theo ngưỡng tối ưu PhysioNet Utility (v10: 0.17)║
+║     - LOW / WARNING / CRITICAL + alert_triggered = true          ║
 ║                                                                  ║
 ║  5️⃣ SHAP TreeExplainer → top-5 features (feature + shap_value)  ║
 ║                                                                  ║
@@ -125,8 +123,8 @@ Xây dựng hệ thống **MLOps hoàn chỉnh** theo 3 tầng:
               │
               ├── risk < 0.3 ────────────────────────────────────── log only
               │
-              ├── 0.3 ≤ risk < 0.7 ──────────────────────────────── Dashboard WARNING
-              │                                                      (Django hiển thị badge vàng)
+              ├── WARNING ───────────────────────────────────────── Dashboard WARNING
+              │                                                      (SPA hiển thị badge vàng)
               │
               ├── risk ≥ 0.7 ──────────────────────────────────────►
               │                                                      │
@@ -148,7 +146,7 @@ Xây dựng hệ thống **MLOps hoàn chỉnh** theo 3 tầng:
                                                     ┌────────────────────────────────────────┐
                                                     │  Frontend React SPA (Nginx) — :8000    │
                                                     │  Reverse Proxy:                        │
-                                                    │   • /api/* → Django API (web:8000)     │
+                                                    │   • /api/* → FastAPI (ml_service:8001) │
                                                     │   • /ws/*  → Alert WS (:8002/ws/all)   │
                                                     │  Global: Dark/Light, WS duy nhất,      │
                                                     │          Toast + Âm thanh cảnh báo     │
@@ -190,7 +188,7 @@ CNM/
 │                                  #   grafana, ml_service, alert_service, frontend) + icu-network
 ├── 📄 pytest.ini                  # Pytest config: testpaths=tests, verbose, short traceback
 ├── 📄 README.md                   # Tài liệu & báo cáo dự án
-├── 📄 requirements.txt            # Dependencies Python (FastAPI, Django, XGBoost, MLflow, Evidently, Prefect...)
+├── 📄 requirements.txt            # Dependencies Python (FastAPI, XGBoost, LightGBM, CatBoost, MLflow, Evidently, Prefect...)
 │
 ├── 📁 .github/workflows/          # GitHub Actions CI/CD
 │   ├── 📄 ci.yml                  # Unit/Integration pytest + Frontend Vite build + Docker smoke test
@@ -258,7 +256,7 @@ CNM/
 │       └── 📄 prometheus.yml      # Scrape config: ml_service:8001 + alert_service:8002, interval 15s
 │
 ├── 📁 scripts/                    # Scripts vận hành & demo
-│   ├── 📄 check_health.sh         # Health check 5 services (ML 8001, Alert 8002, Django 8003, SPA 8000, MLflow 5000)
+│   ├── 📄 check_health.sh         # Health check 4 services (ML & API 8001, Alert 8002, SPA 8000, MLflow 5000)
 │   ├── 📄 ci_seed_data.py         # CI: tạo reference parquet + seed vital_records cho drift detection
 │   ├── 📄 run_demo.sh             # 1-lệnh demo toàn bộ hệ thống
 │   ├── 📄 seed_patients.py        # Seed 20 bệnh nhân (tên VN, P001..P020) vào PostgreSQL
@@ -299,19 +297,19 @@ CNM/
 | **Database** | PostgreSQL + SQLAlchemy | 15 / 2.0.29 | Lưu trữ `patients`, `predictions`, `alerts`, `vital_records`, `admissions` |
 | **Monitoring & MLOps** | Prometheus + Grafana | latest | Thu thập & trực quan hóa metrics (:9090, :3000) |
 |  | Evidently AI + Prefect | 0.4.16 / 2.19 | Phát hiện data drift 24h & tự động retrain/promote model |
-| **Container & CI/CD** | Docker Compose | v2 | 8 services trên bridge network `icu-network` |
-|  | Pytest + GitHub Actions | 8.1.1 | 69 tests (unit + integration), build Frontend SPA & smoke test Docker |
+| **Container & CI/CD** | Docker Compose | v2 | 7 services trên bridge network `icu-network` |
+|  | Pytest + GitHub Actions | 8.1.1 | 81 tests (unit + integration), build Frontend SPA & smoke test Docker |
 
 ### File cấu hình & dependencies
 
 ```
-📄 requirements.txt                    — Python dependencies (FastAPI, Django, XGBoost, MLflow, Evidently, Prefect...)
+📄 requirements.txt                    — Python dependencies (FastAPI, XGBoost, LightGBM, CatBoost, MLflow, Evidently, Prefect...)
 📄 frontend/package.json               — Frontend dependencies (React 18, Vite 6, Tailwind 3.4, Recharts, Lucide)
-📄 frontend/nginx.conf                 — Reverse proxy /api/ → web:8000 và /ws/ → alert_service:8002
-📄 docker-compose.yml                  — 8 services + bridge network `icu-network`
+📄 frontend/nginx.conf                 — Reverse proxy /api/ → ml_service:8001 và /ws/ → alert_service:8002
+📄 docker-compose.yml                  — 7 services + bridge network `icu-network`
 📄 pytest.ini                          — testpaths=tests, verbose, short traceback
 📄 monitoring/prometheus/prometheus.yml — scrape interval 15s, targets: ml_service:8001, alert_service:8002
-📄 .env / .env.example                 — POSTGRES_USER/PASS/DB, MLFLOW_TRACKING_URI, SECRET_KEY
+📄 .env / .env.example                 — POSTGRES_USER/PASS/DB, MLFLOW_TRACKING_URI
 ```
 
 ---
@@ -454,7 +452,7 @@ cp .env.example .env
 ### Bước 2 — Khởi động toàn bộ hệ thống
 
 ```bash
-# Khởi động tất cả 8 services
+# Khởi động tất cả 7 services
 docker compose up -d --build
 
 # (tuỳ chọn) Kiểm tra trạng thái nhanh
@@ -497,8 +495,8 @@ Toàn bộ các lệnh bên dưới chạy **bên trong Docker** (không cần c
 # Sinh dữ liệu synthetic (chạy trong container)
 docker compose exec -T ml_service python -m data_pipeline.data_generator --patients 20 --hours 24 --output data/synthetic/icu_data_synthetic.csv
 
-# Train model T+6h và đăng ký lên MLflow
-docker compose exec -T ml_service python -m ml.train --data data/synthetic/icu_data_synthetic.csv --experiment-name "CNM-Sepsis-T6H" --model-name "sepsis_xgboost_t6h" --augment
+# Train & benchmark 4 mô hình trên PhysioNet 2019 (hoặc fallback synthetic) và đăng ký lên MLflow
+docker compose exec -T ml_service python -m ml.train --source physionet --experiment-name "CNM-Sepsis-PhysioNet2019" --model-name "sepsis_xgboost_t6h"
 
 # Stream dữ liệu vào hệ thống (chạy ngầm mỗi 30 giây để test)
 # Mô phỏng 20 bệnh nhân ICU real-time (chạy ngầm, mỗi 10s gửi vitals)
@@ -520,12 +518,11 @@ bash scripts/run_demo.sh
 ### Train mô hình (thủ công)
 
 ```bash
-# Train model T+6h (khuyên dùng)
+# Train & benchmark 4 mô hình trên PhysioNet 2019 (khuyên dùng)
 docker compose exec -T ml_service python -m ml.train \
-    --data data/synthetic/icu_data_synthetic.csv \
-    --experiment-name "CNM-Sepsis-T6H" \
-    --model-name "sepsis_xgboost_t6h" \
-    --augment
+    --source physionet \
+    --experiment-name "CNM-Sepsis-PhysioNet2019" \
+    --model-name "sepsis_xgboost_t6h"
 
 # Model sẽ tự động thêm label T+6h và log lên MLflow
 # Xem kết quả trên MLflow UI: http://localhost:5000
@@ -755,13 +752,13 @@ Pipeline machine learning gồm **8 bước**, từ sinh dữ liệu synthetic �
 
 ## 9. API Reference
 
-Hệ thống gồm **3 API services**, tất cả đều có Swagger UI tự động tại `/docs`:
+Hệ thống gồm **2 FastAPI microservices** (đều có Swagger UI tự động tại `/docs`) và **1 Nginx Frontend SPA**:
 
 | Service | Port | Swagger | Base URL (Docker) |
 | --- | --- | --- | --- |
-| ML Service (FastAPI) | 8001 | http://localhost:8001/docs | `http://ml_service:8001` |
-| Alert Service (FastAPI) | 8002 | http://localhost:8002/docs | `http://alert_service:8002` |
-| Django Dashboard | 8000 | — | `http://web:8000` |
+| ML & Dashboard API Service (FastAPI) | 8001 | http://localhost:8001/docs | `http://ml_service:8001` |
+| Alert Service (FastAPI + WebSocket) | 8002 | http://localhost:8002/docs | `http://alert_service:8002` |
+| Frontend React SPA (Nginx) | 8000 | — | `http://frontend:80` |
 
 ---
 
@@ -948,43 +945,44 @@ PATCH /alerts/{alert_id}/acknowledge Xác nhận alert (Dashboard gọi)
 
 ---
 
-### 9.3 Frontend React SPA (`localhost:8000`) & Django REST API (`localhost:8003`)
+### 9.3 Frontend React SPA (`localhost:8000`) & Dashboard REST API (`/api/*` trên `ml_service:8001`)
 
-Nginx trên cổng `8000` phục vụ ứng dụng React SPA và reverse proxy `/api/*` → Django (`web:8000`) và `/ws/*` → Alert Service (`alert_service:8002`):
+Nginx trên cổng `8000` phục vụ ứng dụng React SPA và reverse proxy `/api/*` → FastAPI ML Service (`ml_service:8001`) và `/ws/*` → Alert Service (`alert_service:8002`):
 
 | Route / Endpoint | Loại | Phương thức | Mô tả |
 | --- | --- | --- | --- |
 | `/` | SPA Route | GET | Màn hình danh sách bệnh nhân ICU: 4 KPI cards, tìm kiếm, lọc phòng/mức độ, sinh hiệu nhanh |
-| `/patients/:patientId` | SPA Route | GET | Chi tiết bệnh nhân: Risk T+6h, Early Warning, 6 Vitals (có MAP), 5 Labs, Biểu đồ Risk/Vitals & SHAP |
+| `/patients/:patientId` | SPA Route | GET | Chi tiết bệnh nhân: Risk T+6h, Early Warning, 7 Vitals (có MAP), 10 Labs, Biểu đồ Risk/Vitals & Top-5 SHAP |
 | `/alerts` | SPA Route | GET | Trung tâm cảnh báo: 4 thẻ thống kê, lọc trạng thái, xác nhận kèm tên bác sĩ |
-| `/system` | SPA Route | GET | Tổng quan MLOps: trạng thái ML/Alert/WS/DB, phiên bản model, AUROC & liên kết công cụ |
+| `/system` | SPA Route | GET | Tổng quan MLOps: trạng thái ML/Alert/WS/DB, phiên bản model v10, bảng benchmark 4 mô hình & liên kết công cụ |
 | `/api/patients/` | REST API | GET | Danh sách bệnh nhân kèm prediction mới nhất, vitals, SOFA/NEWS2 và summary |
 | `/api/patients/{patient_id}/` | REST API | GET | Hồ sơ chi tiết bệnh nhân, 24 mốc lịch sử, vitals, labs, early warning, SHAP & pending alert |
 | `/api/alerts/` | REST API | GET | Danh sách cảnh báo (lọc `all`/`pending`/`confirmed`) kèm tên bệnh nhân, phòng & thống kê ngày |
 | `/api/alerts/{alert_id}/acknowledge/` | REST API | POST | Xác nhận cảnh báo JSON (`{"ack_by": "..."}`), đồng bộ Alert Service & PostgreSQL |
 | `/api/alert-count/` | REST API | GET | Trả về `{"pending": N}` cho badge navbar |
-| `/api/system/health/` | REST API | GET | Tổng hợp health của ML Service, Alert Service, Alert stats & thống kê DB |
-| `/health/` | REST API | GET | Healthcheck của Django API Backend (`:8003/health/`) |
+| `/api/system/health/` | REST API | GET | Tổng hợp health của ML Service (kèm benchmark đa mô hình), Alert Service, Alert stats & thống kê DB |
 | `ws://localhost:8000/ws/all` | WebSocket | WS | Kênh đẩy cảnh báo CRITICAL realtime xuyên suốt SPA (qua Nginx proxy tới Alert Service) |
 
 ---
 
 ## 10. Kết quả và đánh giá
 
-### 10.1 Kết quả mô hình trên PhysioNet/CinC Challenge 2019 (40,336 bệnh nhân)
+### 10.1 Kết quả Benchmark Đa Mô hình trên PhysioNet/CinC Challenge 2019 (40,336 bệnh nhân)
 
-Đánh giá trên **tập Test hold-out thực tế** (6,050 bệnh nhân, 233,774 giờ ICU, tỷ lệ giờ dương tính **1.79%**, mất cân bằng **~54.6:1**, loại bỏ hoàn toàn `ICULOS` và `EtCO2` để chống shortcut learning):
+Đánh giá trên **tập Test hold-out thực tế** (6,050 bệnh nhân, 233,774 giờ ICU, tỷ lệ giờ dương tính **1.79%**, mất cân bằng **~54.6:1**, loại bỏ hoàn toàn `ICULOS`, `EtCO2`, `BaseExcess`, `HCO3`, `Chloride` để chống shortcut learning):
 
-| Thí nghiệm (MLflow `CNM-Sepsis-PhysioNet2019`) | Test AUROC | Test AUPRC | PhysioNet Utility | F1 | Sensitivity | Specificity | Ngưỡng tối ưu | Kết luận |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| **Run A — PhysioNet thuần (28,236 BN thật)** | **0.7708** | **0.0714** | **0.2783** | 0.0956 | **58.05%** | 80.74% | 0.550 | ✅ **Thắng cuộc → Production (v9)** |
-| **Run B — PhysioNet + Synthetic Augmentation** | 0.7651 | 0.0666 | 0.2613 | **0.1020** | 49.31% | **85.09%** | 0.550 | So sánh A/B trên MLflow |
-| **Cross-Hospital (`Train setA → Test setB`)** | **0.7547** | 0.0505 | 0.1797 | 0.0807 | 48.38% | 84.84% | 0.550 | ✅ Khả năng tổng quát hóa đa viện |
+| Mô hình (MLflow `CNM-Sepsis-PhysioNet2019`) | Features | Test Utility | Test AUPRC | Test AUROC | Cross-Hosp A→B Utility (AUROC) | Thr / EMA α | Kết luận |
+| --- | :---: | ---: | ---: | ---: | :---: | :---: | --- |
+| XGBoost v1 (Baseline v9) | 45 | 0.2783 | 0.0714 | 0.7708 | 0.1797 (0.7547) | 0.55 / 1.00 | Bản cũ |
+| **XGBoost v2** | 105 | 0.3767 | **0.0994** | 0.8223 | 0.2490 (0.7811) | 0.18 / 0.70 | Benchmark |
+| **LightGBM** | 105 | **0.3771** | 0.0989 | 0.8209 | 0.2315 (0.7782) | 0.17 / 0.50 | ✅ **Thắng cuộc → Production (v10)** |
+| **CatBoost** | 105 | 0.3717 | 0.0961 | 0.8218 | 0.2641 (0.7863) | 0.19 / 0.50 | Benchmark |
+| **Weighted Ensemble (XGB+LGBM+Cat)** | 105 | 0.3754 | 0.0977 | **0.8225** | **0.2653 (0.7924)** | 0.18 / 0.35 | ✅ Tốt nhất Cross-Hospital |
 
 **Kết luận thực nghiệm:**
-- **Mô hình Production (v9)** vượt mục tiêu AUROC (> 0.75) với khoảng cách Train–Test thấp (`0.8326` vs `0.7708`, gap `0.0618 < 0.12`, không overfit), đạt **AUPRC ~4× baseline ngẫu nhiên (0.0179)** và **PhysioNet 2019 Utility Score = 0.2783**.
-- **Kết quả A/B Testing chứng minh bằng thực nghiệm**: trên 1.08 triệu dòng dữ liệu ICU thật, huấn luyện thuần trên dữ liệu thật kết hợp `scale_pos_weight` và native `NaN` handling của XGBoost cho **Utility Score và AUPRC vượt trội** so với việc thêm bản sao augmented; nhờ vậy dữ liệu synthetic được định vị đúng vai trò cho **A/B benchmark, CI/CD tests và mô phỏng Data Drift**.
-- **Tổng quát hóa đa bệnh viện**: dù chỉ huấn luyện trên Bệnh viện A (`training_setA`) và kiểm thử hoàn toàn trên Bệnh viện B (`training_setB`), mô hình vẫn giữ **AUROC = 0.7547**, xác nhận mô hình học tín hiệu sinh lý thật thay vì bias cục bộ.
+- **Nâng cấp 105 đặc trưng nhân quả + Utility-aligned sample weighting + làm mượt EMA** giúp **Test Utility nhảy từ `0.2783` lên `0.3771` (+35.5%)**, **AUPRC tăng +39.2% (`0.0714 → 0.0994`, gấp ~5.5× baseline ngẫu nhiên)** và **AUROC tăng +0.0517 (`0.7708 → 0.8225`)**.
+- **LightGBM (Production v10)** đạt PhysioNet Utility cao nhất (`0.3771`, Sensitivity `64.3%`, Specificity `82.9%`) với thời gian train nhanh nhất (~52s) và giải thích **TreeSHAP** thời gian thực dưới 50ms.
+- **CatBoost** và **Weighted Ensemble** thể hiện khả năng tổng quát hóa xuyên bệnh viện (`training_setA → training_setB`) vượt trội nhất (**A→B Utility = 0.2653**, **A→B AUROC = 0.7924**, tăng +47.6% so với bản `v9`).
 
 ### 10.2 Kết quả hệ thống
 
@@ -1023,28 +1021,10 @@ Nginx trên cổng `8000` phục vụ ứng dụng React SPA và reverse proxy `
 | DB insert + Alert call | \~3ms | 3% |
 | **Total** | **\~95ms** | **100%** |
 
-### 10.4 Hạn chế
+### 10.4 Hạn chế & Hướng phát triển
 
-| Hạn chế | Tác động | Nguyên nhân |
-| --- | --- | --- |
-| Dữ liệu synthetic | Mô hình chưa đánh giá được trên dữ liệu ICU thật | Chưa tích hợp MIMIC-IV |
-| XGBoost thuần | Chưa khai thác time-series dài hạn | Chỉ dùng rolling features thủ công |
-| Specificity thấp (71%) | Nhiều cảnh báo giả | Imbalance ratio 9:1, ưu tiên Sensitivity |
-| Chu kỳ 5 phút | Chưa hỗ trợ alert tức thời | Phù hợp hardware hiện tại |
-| SHAP overhead | \~50% inference time | TreeExplainer chậm hơn predict |
-| Thiếu .env.example | Khó clone cho người mới | File cấu hình chưa được commit |
-
-### 10.5 Hướng phát triển
-
-| Hướng | Mô tả | Ưu tiên |
-| --- | --- | --- |
-| **Tích hợp MIMIC-IV** | Train trên dữ liệu ICU thực, đánh giá generalization | 🔴 Cao |
-| **LSTM / Transformer** | Thay thế rolling features bằng mô hình time-series học end-to-end | 🔴 Cao |
-| **Threshold tuning** | Tìm threshold tối ưu trên val set để cân bằng Sens/Spec | 🟡 Trung bình |
-| **Cost-sensitive learning** | Weight loss function theo chi phí FN &gt; FP trong ICU | 🟡 Trung bình |
-| **Rút chu kỳ &lt; 1 phút** | Hạ interval xuống, tối ưu inference throughput | 🟢 Thấp |
-| **Ensemble** | Kết hợp XGBoost + LightGBM để tăng AUROC | 🟢 Thấp |
-| **Cấu hình mẫu** | Commit `.env.example` với các biến môi trường mặc định | 🟢 Thấp |
+- **Hạn chế hiện tại**: Chưa tích hợp dữ liệu ghi chú lâm sàng tự do (clinical notes) hoặc chuỗi waveform tần số cao; hiệu chuẩn xác suất sau mẫu trọng số Utility có thể cải thiện thêm bằng Isotonic Calibration; tỷ lệ thiếu xét nghiệm MNAR cao giữa các bệnh viện vẫn tạo độ chênh nhỏ khi chuyển viện (`0.377 → 0.265`).
+- **Hướng phát triển**: Thử nghiệm kiến trúc lai **GBDT + GRU-D / Temporal CNN** cho chuỗi thời gian bất đều, tích hợp thêm kiểm thử đa trung tâm **MIMIC-IV**, và tự động phân tích SHAP cohort drift trên Grafana.
 
 ---
 
@@ -2461,7 +2441,7 @@ addopts = -v --tb=short
 | **Unit test** | pytest | `tests/unit/` | 57 tests | Clinical scores, T+6h labeling, XGBoost model, FastAPI ML endpoints |
 | **Integration test** | pytest | `tests/integration/` | 12 tests | Pipeline end-to-end: generator → clinical scores → early warning → T+6h split |
 | **Frontend build check** | TypeScript + Vite | `frontend/` | CI job | `tsc -b && vite build` kiểm tra strict types & bundle |
-| **Docker Smoke test** | Docker Compose | `scripts/check_health.sh` | 5 services | Kiểm tra health ML, Alert, Django API, Frontend SPA, MLflow |
+| **Docker Smoke test** | Docker Compose | `scripts/check_health.sh` | 4 services | Kiểm tra health ML & API, Alert Service, Frontend SPA, MLflow |
 
 ### 1.11.3 Unit Test — `tests/unit/`
 
@@ -2592,8 +2572,8 @@ Xem chi tiết tại `.github/workflows/ci.yml`:
 | **React 18 + TypeScript** | Single Page Application (SPA) giám sát ICU real-time | `frontend/src/App.tsx`, `frontend/src/pages/*` |
 | **Vite 6 + Tailwind CSS 3.4** | Build nhanh, hệ thống giao diện Dark ICU / Light clinical | `frontend/vite.config.ts`, `frontend/src/context/ThemeContext.tsx` |
 | **Recharts + Lucide React** | Biểu đồ Risk Score, Sinh hiệu, Top-5 SHAP 2 chiều & icons | `frontend/src/pages/PatientDetailPage.tsx` |
-| **Nginx 1.27 (Reverse Proxy)** | Phục vụ SPA (:8000), proxy `/api/` → Django và `/ws/` → Alert Service | `frontend/Dockerfile`, `frontend/nginx.conf` |
-| **Django 5.0 + Daphne 4.1** | REST API Backend & ORM truy vấn PostgreSQL (:8003, nội bộ :8000) | `web/dashboard/api_views.py`, `web/dashboard/urls.py` |
+| **Nginx 1.27 (Reverse Proxy)** | Phục vụ SPA (:8000), proxy `/api/` → FastAPI (`ml_service:8001`) và `/ws/` → Alert Service | `frontend/Dockerfile`, `frontend/nginx.conf` |
+| **FastAPI 0.110 + Uvicorn** | ML Inference + Dashboard REST API (`/api/*`) + SQLAlchemy ORM (:8001) | `services/ml_service/main.py`, `services/ml_service/dashboard_api.py` |
 
 ### 2.1.2 Dữ liệu
 
@@ -2622,7 +2602,7 @@ Xem chi tiết tại `.github/workflows/ci.yml`:
 | **FastAPI 0.110** | ML Service (inference) + Alert Service (REST + WebSocket Hub) | 8001, 8002 |
 | **Uvicorn 0.28** | ASGI server cho FastAPI | — |
 | **Pydantic v2** | Validation schemas: `VitalRequest`, `PredictionResponse`, `EarlyWarningResult` | `services/ml_service/schemas.py` |
-| **httpx 0.27** | Async/Sync HTTP client giao tiếp giữa ML, Alert và Django API | `services/ml_service/main.py`, `web/dashboard/api_views.py` |
+| **httpx 0.27** | Async HTTP client giao tiếp giữa ML/Dashboard API và Alert Service | `services/ml_service/main.py`, `services/ml_service/dashboard_api.py` |
 | **Prefect 2.19** | Orchestration: `retrain_flow` (`check_drift` → `train` → `promote`) | `monitoring/retrain_flow.py` |
 | **Evidently AI 0.4** | `DataDriftPreset` phát hiện data drift 24h | `monitoring/drift_detector.py` |
 
@@ -2630,11 +2610,11 @@ Xem chi tiết tại `.github/workflows/ci.yml`:
 
 | Công nghệ | Vai trò | File liên quan |
 | --- | --- | --- |
-| **Docker Compose** | 8 services: `postgres`, `mlflow`, `prometheus`, `grafana`, `ml_service`, `alert_service`, `web`, `frontend` | `docker-compose.yml` |
+| **Docker Compose** | 7 services: `postgres`, `mlflow`, `prometheus`, `grafana`, `ml_service`, `alert_service`, `frontend` | `docker-compose.yml` |
 | **GitHub Actions** | CI/CD: pytest + Frontend build + Docker build & smoke test; scheduled retrain | `.github/workflows/ci.yml`, `.github/workflows/retrain.yml` |
 | **Prometheus** | Thu thập metrics: `predictions_total`, `inference_seconds`, `active_alerts` | `monitoring/prometheus/prometheus.yml` |
 | **Grafana** | Dashboard trực quan hoá metrics hệ thống | `monitoring/grafana/dashboards/icu_dashboard.json` |
-| **pytest 8.1** | Test framework (69 tests, 5 files) | `pytest.ini` |
+| **pytest 8.1** | Test framework (81 tests, 6 files) | `pytest.ini` |
 
 ---
 
@@ -2695,7 +2675,7 @@ Các endpoint bổ sung:
 
 ### 2.2.3 Chức năng Dashboard React SPA và cảnh báo real-time
 
-Giao diện mới tại `http://localhost:8000` được xây dựng bằng **React 18 + TypeScript + Tailwind CSS + Recharts**, đóng gói qua **Nginx reverse proxy** (`/api/*` → Django REST API, `/ws/*` → Alert Service WebSocket Hub), mang lại trải nghiệm Single Page Application mượt mà không cần tải lại trang:
+Giao diện mới tại `http://localhost:8000` được xây dựng bằng **React 18 + TypeScript + Tailwind CSS + Recharts**, đóng gói qua **Nginx reverse proxy** (`/api/*` → FastAPI `ml_service:8001`, `/ws/*` → Alert Service WebSocket Hub), mang lại trải nghiệm Single Page Application mượt mà không cần tải lại trang:
 
 | Màn hình | Đường dẫn | Chức năng chính |
 | --- | --- | --- |
@@ -2722,7 +2702,7 @@ Hệ thống giám sát được tổ chức qua **3 tầng**:
 - Prometheus scrape targets: `ml_service:8001/metrics`, `alert_service:8002/metrics` (interval 15s)
 - Metrics thu thập: `predictions_total` (Counter), `predictions_by_risk_total{risk_level}` (Counter), `inference_seconds` (Histogram), `active_alerts` (Gauge)
 - Grafana dashboard pre-configured (`icu_dashboard.json`) hiển thị: prediction throughput, latency distribution, risk level distribution, active alerts
-- Health check: `scripts/check_health.sh` kiểm tra 5 services (ML 8001, Alert 8002, Django API 8003, Frontend SPA 8000, MLflow 5000)
+- Health check: `scripts/check_health.sh` kiểm tra 4 services (ML & API 8001, Alert 8002, Frontend SPA 8000, MLflow 5000)
 
 **Tầng 2 — Evidently AI (Data Drift Detection)**
 

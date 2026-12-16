@@ -84,7 +84,6 @@ jobs:
           echo "POSTGRES_HOST=postgres" >> .env
           echo "POSTGRES_PORT=5432" >> .env
           echo "MLFLOW_TRACKING_URI=http://mlflow:5000" >> .env
-          echo "SECRET_KEY=ci-secret-key-not-for-production" >> .env
 
       - name: Build Docker images
         run: docker compose build

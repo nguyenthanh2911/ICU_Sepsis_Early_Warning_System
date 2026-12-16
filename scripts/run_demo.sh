@@ -14,7 +14,7 @@ sleep 15
 bash scripts/setup_db.sh
 
 if [ -d "data/physionet2019/training_setA" ] || [ -d "data/physionet2019/training_setB" ]; then
-  echo "Detected PhysioNet 2019 dataset -> preparing Parquet splits & training A/B on MLflow..."
+  echo "Detected PhysioNet 2019 dataset -> preparing Parquet splits & running 4-model benchmark on MLflow..."
   docker compose exec -T ml_service python -m data_pipeline.physionet_loader --data-dir data/physionet2019 --output-dir data/processed
   docker compose exec -T ml_service python -m ml.train --source physionet
 else

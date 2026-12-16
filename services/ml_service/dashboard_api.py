@@ -1,4 +1,4 @@
-"""Dashboard JSON REST API endpoints (FastAPI router replacing legacy Django web service).
+"""Dashboard JSON REST API endpoints served directly by FastAPI ml_service.
 
 Serves all 6 endpoints consumed by the React SPA (`frontend/src/api/client.ts`):
 - GET  /api/patients/
