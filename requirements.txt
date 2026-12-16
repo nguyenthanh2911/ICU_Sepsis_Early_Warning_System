@@ -1,7 +1,5 @@
 fastapi==0.110.0
 uvicorn==0.28.1
-django==5.0.3
-daphne==4.1.0
 xgboost==2.0.3
 lightgbm==4.3.0
 catboost==1.2.5

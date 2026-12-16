@@ -93,7 +93,7 @@ jobs:
         run: |
           docker compose up -d postgres mlflow
           sleep 20
-          docker compose up -d ml_service alert_service web frontend
+          docker compose up -d ml_service alert_service frontend
           sleep 15
           bash scripts/check_health.sh || true
           docker compose down

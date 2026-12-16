@@ -208,3 +208,55 @@ class TestPostVitals:
             "gender": 1,
         }
         assert client.post("/vitals", json=payload).status_code == 200
+
+
+class TestDashboardApiEndpoints:
+    def test_dashboard_routes_registered_on_fastapi(self, _app):
+        paths = {route.path for route in _app.routes}
+        for expected in (
+            "/api/patients/",
+            "/api/patients/{patient_id}/",
+            "/api/alerts/",
+            "/api/alerts/{alert_id}/acknowledge/",
+            "/api/alert-count/",
+            "/api/system/health/",
+        ):
+            assert expected in paths
+
+    def test_alert_count_and_system_health_endpoints(self, _app):
+        from fastapi.testclient import TestClient
+        from sqlalchemy import create_engine
+        from sqlalchemy.orm import sessionmaker
+        from sqlalchemy.pool import StaticPool
+
+        from services.ml_service.dashboard_api import DashboardBase
+        from services.ml_service.main import Base
+
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(bind=engine)
+        DashboardBase.metadata.create_all(bind=engine)
+        TestSession = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+
+        mock_pred = _make_mock_predictor(risk_score=0.25)
+        with (
+            patch("services.ml_service.main.SepsisPredictor.get_instance", return_value=mock_pred),
+            patch("services.ml_service.main.SessionLocal", TestSession),
+        ):
+            tc = TestClient(_app)
+            r_cnt = tc.get("/api/alert-count/")
+            assert r_cnt.status_code == 200
+            assert r_cnt.json() == {"pending": 0}
+
+            r_pts = tc.get("/api/patients/")
+            assert r_pts.status_code == 200
+            assert r_pts.json()["patients"] == []
+
+            r_sys = tc.get("/api/system/health/")
+            assert r_sys.status_code == 200
+            body = r_sys.json()
+            assert body["ml_service"]["status"] == "ok"
+            assert body["database"]["status"] == "ok"

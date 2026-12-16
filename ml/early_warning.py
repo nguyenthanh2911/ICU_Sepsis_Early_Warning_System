@@ -35,11 +35,12 @@ class EarlyWarningPredictor:
         self.history[patient_id].append(vitals)
 
     def _safe_float(self, value: Any) -> Optional[float]:
-        """Chuyển đổi an toàn sang float, trả về None nếu không hợp lệ."""
+        """Chuyển đổi an toàn sang float, trả về None nếu không hợp lệ hoặc NaN/Inf."""
         if value is None:
             return None
         try:
-            return float(value)
+            f = float(value)
+            return None if (np.isnan(f) or np.isinf(f)) else f
         except (TypeError, ValueError):
             return None
 

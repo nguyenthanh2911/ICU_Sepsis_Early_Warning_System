@@ -1,6 +1,6 @@
 # 🏥 ICU Sepsis Early Warning System
 
-![CI](https://github.com/nguyenthanh2911/ICU_Sepsis_Early_Warning_System/actions/workflows/ci.yml/badge.svg) ![Python](https://img.shields.io/badge/python-3.10-blue?logo=python) ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react) ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript) ![TailwindCSS](https://img.shields.io/badge/Tailwind-3.4-06B6D4?logo=tailwindcss) ![FastAPI](https://img.shields.io/badge/FastAPI-0.110-009688?logo=fastapi) ![Django](https://img.shields.io/badge/Django-5.0-092E20?logo=django) ![XGBoost](https://img.shields.io/badge/XGBoost-2.0-orange) ![MLflow](https://img.shields.io/badge/MLflow-2.11-blue?logo=mlflow) ![Docker](https://img.shields.io/badge/Docker--Compose-2496ED?logo=docker) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-4169E1?logo=postgresql) ![Prefect](https://img.shields.io/badge/Prefect-2.19-7B46E6) ![Prometheus](https://img.shields.io/badge/Prometheus-E6522C?logo=prometheus) ![Grafana](https://img.shields.io/badge/Grafana-F46800?logo=grafana)
+![CI](https://github.com/nguyenthanh2911/ICU_Sepsis_Early_Warning_System/actions/workflows/ci.yml/badge.svg) ![Python](https://img.shields.io/badge/python-3.10-blue?logo=python) ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react) ![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178C6?logo=typescript) ![TailwindCSS](https://img.shields.io/badge/Tailwind-3.4-06B6D4?logo=tailwindcss) ![FastAPI](https://img.shields.io/badge/FastAPI-0.110-009688?logo=fastapi) ![LightGBM](https://img.shields.io/badge/LightGBM-4.3-2E7D32) ![XGBoost](https://img.shields.io/badge/XGBoost-2.0-orange) ![MLflow](https://img.shields.io/badge/MLflow-2.11-blue?logo=mlflow) ![Docker](https://img.shields.io/badge/Docker--Compose-2496ED?logo=docker) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-4169E1?logo=postgresql) ![Prefect](https://img.shields.io/badge/Prefect-2.19-7B46E6) ![Prometheus](https://img.shields.io/badge/Prometheus-E6522C?logo=prometheus) ![Grafana](https://img.shields.io/badge/Grafana-F46800?logo=grafana)
 
 > **Hệ thống MLOps cảnh báo sớm Sepsis trong ICU** — Dự đoán nguy cơ nhiễm khuẩn huyết trước **6 giờ (T+6h)** với benchmark đa mô hình (**XGBoost / LightGBM / CatBoost / Weighted Ensemble**, **105 đặc trưng lâm sàng nhân quả**, **Production v10 LightGBM**: `Test Utility = 0.3771`, `Test AUROC = 0.8209`, `Test AUPRC = 0.0989`), phục vụ real-time qua FastAPI + TreeSHAP, hiển thị trên **React SPA + Nginx reverse proxy**, giám sát drift và tự động retrain.
 
@@ -37,7 +37,7 @@ Mục tiêu của đề tài là xây dựng hệ thống cảnh báo sớm dự
 Xây dựng hệ thống **MLOps hoàn chỉnh** theo 3 tầng:
 
 - **🧪 Data & Training (PhysioNet/CinC Challenge 2019 — Multi-Model Benchmark)**: Nạp toàn bộ **40,336 bệnh nhân (1,552,210 giờ ICU)** từ `training_setA` + `training_setB` (`data_pipeline/physionet_loader.py`), chia tập phân tầng theo `(hospital, has_sepsis)` ở cấp `patient_id` (70/15/15); trích xuất **105 đặc trưng lâm sàng nhân quả dùng chung giữa training và serving** (`feature_engineering/physionet_features.py`: 7 vitals + 18 labs cân bằng giữa 2 bệnh viện + 5 demographics gồm `HospAdmTime`/`Unit1`/`Unit2`, rolling 6h & 24h, độ lệch so với nền cá nhân, ΔSOFA 24h, tỷ lệ SpO₂/FiO₂ & BUN/Creatinine, `hours_since_last_<lab>`, tần suất đo 6h/24h; loại bỏ `ICULOS`, `EtCO2`, `BaseExcess`, `HCO3`, `Chloride`); áp dụng **Utility-aligned sample weighting** + làm mượt xác suất **EMA theo thời gian**; huấn luyện & benchmark 4 mô hình trên cùng split (**XGBoost v2**, **LightGBM**, **CatBoost**, **Weighted Ensemble**) kèm kiểm định chéo **Cross-Hospital (`setA → setB`)** trên MLflow, tự động đăng ký model thắng cuộc (**LightGBM Production v10**, `Utility = 0.3771`, `AUROC = 0.8209`, `AUPRC = 0.0989`) lên Production. Dữ liệu synthetic được chuẩn hóa theo schema PhysioNet phục vụ CI/Test và mô phỏng Data Drift.
-- **🚀 Serving & Deployment**: **FastAPI ML Service** nhận `POST /vitals` → preprocess → dự đoán risk_score → giải thích **SHAP top-features**; đồng thời tính **SOFA/NEWS2** và **early-warning** (blend rule-based 30 phút gần nhất với risk_score T+6h). Kết quả được lưu vào PostgreSQL (`predictions`) và khi vượt ngưỡng sẽ gửi sang **Alert Service**; **React + TypeScript + Tailwind SPA** (phục vụ qua **Nginx** cổng `8000`, proxy `/api/` sang Django REST API và `/ws/` sang Alert Service) hiển thị dashboard ICU realtime, hỗ trợ Dark/Light mode, toast và âm thanh cảnh báo. Triển khai bằng **Docker Compose** (8 services).
+- **🚀 Serving & Deployment**: **FastAPI ML & Dashboard API Service** (`:8001`) nhận `POST /vitals` → trích xuất 105 đặc trưng → dự đoán `risk_score` (làm mượt EMA) → giải thích **TreeSHAP top-5**, tính **SOFA/NEWS2** và **early-warning**, lưu PostgreSQL (`predictions`) và cung cấp luôn bộ 6 JSON REST API (`/api/*`) cho **React + TypeScript + Tailwind SPA** (phục vụ qua **Nginx** cổng `8000`, proxy `/api/` sang `ml_service:8001` và `/ws/` sang **Alert Service** `:8002`). Triển khai gọn bằng **Docker Compose (7 services)**, không còn Django/web cũ.
 - **📊 Monitoring & Retraining**: Giám sát metrics bằng **Prometheus + Grafana**; phát hiện drift với **Evidently** (so sánh `vital_records` 24h gần nhất với reference parquet) và tự động retrain bằng **Prefect**, promote model khi chất lượng tốt hơn.
 
 ### Mục tiêu kỹ thuật
@@ -186,8 +186,8 @@ Xây dựng hệ thống **MLOps hoàn chỉnh** theo 3 tầng:
 
 ```
 CNM/
-├── 📄 docker-compose.yml          # Docker Compose: 8 services (postgres, mlflow, prometheus,
-│                                  #   grafana, ml_service, alert_service, web, frontend) + icu-network
+├── 📄 docker-compose.yml          # Docker Compose: 7 services (postgres, mlflow, prometheus,
+│                                  #   grafana, ml_service, alert_service, frontend) + icu-network
 ├── 📄 pytest.ini                  # Pytest config: testpaths=tests, verbose, short traceback
 ├── 📄 README.md                   # Tài liệu & báo cáo dự án
 ├── 📄 requirements.txt            # Dependencies Python (FastAPI, Django, XGBoost, MLflow, Evidently, Prefect...)
@@ -219,7 +219,7 @@ CNM/
 │
 ├── 📁 frontend/                   # 🎨 Frontend React SPA — port 8000 (Nginx)
 │   ├── 📄 Dockerfile              # Multi-stage: Node 22 build → Nginx 1.27 Alpine
-│   ├── 📄 nginx.conf              # Phục vụ SPA + Reverse proxy /api/ → web:8000, /ws/ → alert_service:8002
+│   ├── 📄 nginx.conf              # Phục vụ SPA + Reverse proxy /api/ → ml_service:8001, /ws/ → alert_service:8002
 │   ├── 📄 package.json            # React 18, TypeScript, Vite 6, Tailwind CSS 3.4, Recharts, Lucide
 │   └── 📁 src/
 │       ├── 📄 App.tsx             # React Router (/, /patients/:patientId, /alerts, /system)
@@ -267,26 +267,17 @@ CNM/
 │
 ├── 📁 services/                   # Microservices (FastAPI)
 │   ├── 📁 alert_service/          # 🚨 Alert Service — port 8002 (REST + CORS + WebSocket Hub + /alerts/stats)
-│   └── 📁 ml_service/             # 🤖 ML Service — port 8001 (POST /vitals, /health, /history, /metrics)
+│   └── 📁 ml_service/             # 🤖 ML & Dashboard API Service — port 8001 (POST /vitals, /health, /metrics, /api/*)
 │
-├── 📁 tests/                      # Pytest — 6 test files, 77 tests (65 unit + 12 integration)
-│   ├── 📁 integration/
-│   │   └── 📄 test_pipeline.py    # Integration: Generator → Clinical Scores → EarlyWarning + T+6h Labeling
-│   └── 📁 unit/
-│       ├── 📄 test_api.py         # FastAPI /health & POST /vitals (16 tests, gồm payload thiếu Temp/DBP + 10 labs)
-│       ├── 📄 test_features.py    # SOFA, NEWS2, qSOFA clinical scores (15 tests)
-│       ├── 📄 test_labeling.py    # T+6h labeling & patient-based split (18 tests)
-│       ├── 📄 test_model.py       # SepsisXGBModel predict_proba, speed <200ms, save/load (9 tests)
-│       └── 📄 test_physionet.py   # 45 đặc trưng PhysioNet, chống training-serving skew, Utility Score & Augmentation (7 tests)
-│
-└── 📁 web/                        # ⚙️ Django REST API Backend — port 8003 (internal 8000)
-    ├── 📄 Dockerfile              # python:3.10-slim, daphne -b 0.0.0.0 -p 8000 config.asgi:application
-    ├── 📄 manage.py               # Django CLI
-    ├── 📁 config/                 # settings.py, urls.py, asgi.py, wsgi.py
-    └── 📁 dashboard/
-        ├── 📄 models.py           # Unmanaged models: Prediction, Alert, Patient
-        ├── 📄 api_views.py        # JSON REST API cho SPA (/api/patients/, /api/alerts/, /api/system/health/...)
-        └── 📄 urls.py             # Định tuyến API & /health/
+└── 📁 tests/                      # Pytest — 6 test files, 81 tests (69 unit + 12 integration)
+    ├── 📁 integration/
+    │   └── 📄 test_pipeline.py    # Integration: Generator → Clinical Scores → EarlyWarning + T+6h Labeling
+    └── 📁 unit/
+        ├── 📄 test_api.py         # FastAPI /health, POST /vitals & /api/* Dashboard REST endpoints (18 tests)
+        ├── 📄 test_features.py    # SOFA, NEWS2, qSOFA clinical scores (15 tests)
+        ├── 📄 test_labeling.py    # T+6h labeling & patient-based split (18 tests)
+        ├── 📄 test_model.py       # SepsisXGBModel predict_proba, speed <200ms, save/load (9 tests)
+        └── 📄 test_physionet.py   # 105 đặc trưng PhysioNet, Utility Score, EMA, GBDT & Ensemble TreeSHAP (9 tests)
 ```
 
 ---
@@ -299,8 +290,7 @@ CNM/
 |  | Vite + Tailwind CSS | 6.x / 3.4 | Build tool siêu nhanh + giao diện Dark/Light mode ICU |
 |  | Recharts + Lucide | 2.15 / 0.468 | Biểu đồ Risk Score, Sinh hiệu, SHAP 2 chiều & hệ thống icon |
 |  | Nginx | 1.27-alpine | Phục vụ static SPA (:8000) + Reverse Proxy `/api/` & `/ws/` |
-| **Backend API** | FastAPI + Uvicorn | 0.110 / 0.28 | ML Service (:8001) + Alert Service (:8002, CORS + WebSocket Hub) |
-|  | Django + Daphne | 5.0.3 / 4.1 | REST API Gateway & ORM truy vấn PostgreSQL (:8003, nội bộ :8000) |
+| **Backend API** | FastAPI + Uvicorn | 0.110 / 0.28 | ML & Dashboard API Service (:8001) + Alert Service (:8002, CORS + WebSocket Hub) |
 |  | Pydantic + httpx | 2.6.4 / 0.27 | Validation dữ liệu & giao tiếp HTTP giữa các microservices |
 | **Machine Learning** | XGBoost / LightGBM / CatBoost | 2.0.3 / 4.3 / 1.2.5 | Benchmark 4 mô hình (3 GBDT + Weighted Ensemble), Utility sample weighting & EMA |
 |  | Scikit-learn | 1.4.1.post1 | Metrics (`roc_auc_score`, `average_precision_score`), `StratifiedKFold` |
@@ -475,9 +465,8 @@ Services sẽ chạy tại:
 
 | Service | URL | Ghi chú |
 | --- | --- | --- |
-| **Frontend React SPA (Nginx)** | http://localhost:8000 | Web UI chính — Danh sách, Chi tiết, Cảnh báo, Hệ thống (proxy `/api/` & `/ws/`) |
-| **Django REST API Backend** | http://localhost:8003/health/ | API Gateway & ORM truy vấn PostgreSQL |
-| **FastAPI ML Service** | http://localhost:8001/docs | Swagger UI — thử API `/vitals`, `/health`, `/metrics` |
+| **Frontend React SPA (Nginx)** | http://localhost:8000 | Web UI chính — Danh sách, Chi tiết, Cảnh báo, Hệ thống (proxy `/api/` → `:8001` & `/ws/` → `:8002`) |
+| **FastAPI ML & Dashboard API** | http://localhost:8001/docs | Swagger UI — `/vitals`, `/health`, `/metrics`, và `/api/*` |
 | **FastAPI Alert Service** | http://localhost:8002/docs | Swagger UI — REST Alerts, `/alerts/stats` & WebSocket Hub |
 | **MLflow UI** | http://localhost:5000 | Theo dõi thí nghiệm & Model Registry |
 | **Grafana** | http://localhost:3000 | Dashboard giám sát (user/pass: `admin`/`admin`) |

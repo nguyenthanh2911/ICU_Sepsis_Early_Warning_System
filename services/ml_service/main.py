@@ -14,6 +14,7 @@ from prometheus_client.exposition import make_asgi_app
 from sqlalchemy import Boolean, Column, DateTime, Float, Integer, String, create_engine, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 
+from .dashboard_api import create_dashboard_router
 from .predictor import SepsisPredictor
 from .schemas import HealthResponse, PredictionResponse, VitalRequest
 
@@ -312,8 +313,7 @@ async def get_patient_history(patient_id: str) -> Dict[str, Any]:
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.get("/health", response_model=HealthResponse)
-async def get_health() -> HealthResponse:
+def _build_health_payload() -> HealthResponse:
     predictor = SepsisPredictor.get_instance()
 
     uptime = 0.0
@@ -349,3 +349,18 @@ async def get_health() -> HealthResponse:
         cross_hospital=_safe_dict(getattr(predictor, "cross_hospital", {})),
         uptime_seconds=float(uptime),
     )
+
+
+@app.get("/health", response_model=HealthResponse)
+async def get_health() -> HealthResponse:
+    return _build_health_payload()
+
+
+app.include_router(
+    create_dashboard_router(
+        session_factory=lambda: SessionLocal(),
+        prediction_orm=PredictionORM,
+        predictor_getter=lambda: SepsisPredictor.get_instance(),
+        health_provider=lambda: _build_health_payload().model_dump(),
+    )
+)
