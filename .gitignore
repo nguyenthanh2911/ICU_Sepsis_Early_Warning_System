@@ -97,6 +97,7 @@ Thumbs.db
 data/raw/
 data/processed/
 data/synthetic/
+data/physionet2019/
 mlruns/
 artifacts/
 *.parquet
@@ -113,6 +114,4 @@ node_modules/
 frontend/dist/
 *.tsbuildinfo
 
-
-
-
+eda_outputs/
