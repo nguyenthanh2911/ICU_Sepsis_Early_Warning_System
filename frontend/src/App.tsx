@@ -3,6 +3,7 @@ import { ThemeProvider } from './context/ThemeContext'
 import { AlertProvider } from './context/AlertContext'
 import { Layout } from './components/Layout'
 import { PatientsPage } from './pages/PatientsPage'
+import { PatientDetailPage } from './pages/PatientDetailPage'
 
 function PlaceholderPage({ title }: { title: string }) {
   return (
@@ -21,7 +22,7 @@ export default function App() {
           <Layout>
             <Routes>
               <Route path="/" element={<PatientsPage />} />
-              <Route path="/patients/:patientId" element={<PlaceholderPage title="Chi tiết bệnh nhân" />} />
+              <Route path="/patients/:patientId" element={<PatientDetailPage />} />
               <Route path="/alerts" element={<PlaceholderPage title="Quản lý cảnh báo" />} />
               <Route path="/system" element={<PlaceholderPage title="Tổng quan hệ thống" />} />
               <Route path="*" element={<Navigate to="/" replace />} />
